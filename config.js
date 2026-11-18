@@ -4,7 +4,7 @@
 
 const CONFIG = {
     // 1. ลิงก์ Web App จาก Google Apps Script (เปลี่ยนที่นี่ที่เดียว)
-    GAS_URL: 'https://script.google.com/macros/s/AKfycby7Rz2cVmlA-WbXZ96IK4QRbNS82ZZCSVxwS2pRnYKjtUno_zAhjz1gus_zsCWzhv8F/exec',
+    GAS_URL: 'https://script.google.com/macros/s/AKfycby6fRJJsptv_n8bh5CN7kn3NOniSjMPdULbBA0wGHBTdyUGgidUtQjIoLRxVoXhNv-y/exec',
     
     // 2. ลิงก์สำหรับโหลดไฟล์ APK (ถ้ามี)
     APK_LINK: 'https://example.com/download/fire-app.apk',

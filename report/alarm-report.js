@@ -8,7 +8,7 @@ function buildAlarmReport(records,month,scope){
  return {status:'success',month,rows:[...latest.values()]};
 }
 async function fetchAlarmReport(month,scope){const records=await read(ALARM_DATA_URL);if(records.length&&!Object.hasOwn(records[0],ALARM_CHECKS[0]))throw Error('หัวตารางผลตรวจระบบแจ้งเหตุไม่ตรง');return buildAlarmReport(records,month,scope);}
-function renderAlarmReport(data,scope){document.getElementById('alarmReportStatus').textContent='';const names=Object.values(ALARM_DEPTS);document.querySelectorAll('#fireAlarmTable tbody tr').forEach((row,i)=>{const name=names[i];row.hidden=!FireReport.includes(scope,name);const saved=data.rows.find(r=>r.department===name);row.querySelectorAll('.alarm-saved-result').forEach((cell,j)=>cell.textContent=saved&&['ปกติ','ไม่ปกติ'].includes(saved.checks[j])?saved.checks[j]:'—');});}
+function renderAlarmReport(data,scope){document.getElementById('alarmReportStatus').textContent='';const names=Object.values(ALARM_DEPTS);document.querySelectorAll('#fireAlarmTable tbody tr').forEach((row,i)=>{const name=names[i];row.hidden=(!scope && name===ALARM_DEPTS.traffic)||!FireReport.includes(scope,name);const saved=data.rows.find(r=>r.department===name);row.querySelectorAll('.alarm-saved-result').forEach((cell,j)=>cell.textContent=saved&&['ปกติ','ไม่ปกติ'].includes(saved.checks[j])?saved.checks[j]:'—');});}
 
 function combinedReportSummary(report,alarmData){
  const t=report.totals;
