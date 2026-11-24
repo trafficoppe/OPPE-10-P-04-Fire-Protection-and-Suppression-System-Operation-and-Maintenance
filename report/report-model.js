@@ -3,7 +3,13 @@
 'use strict';
 const utilityScope='งานสาธารณูปโภคและระบบอาคาร';
 const utilityDepartments=['อาคารบำบัดน้ำเสีย','สถานีไฟฟ้าย่อยมหิดล','อาคารสิริวิทยา','อาคารศาลายา กองกายภาพฯ'];
-const departments=scope=>scope===utilityScope?utilityDepartments:[scope];
+const pmhLabel='อาคารมหิดลสิทธาคาร';
+const pmhNames=[pmhLabel,'มหิดลสิทธาคาร'];
+const libraryName='ศูนย์การเรียนรู้มหิดล';
+const siriName='อาคารสิริวิทยา';
+const pairedScope='ศูนย์การเรียนรู้มหิดลและอาคารสิริวิทยา';
+const pairedDepartments=[libraryName,siriName];
+const departments=scope=>scope===utilityScope?utilityDepartments:scope===pairedScope?pairedDepartments:pmhNames.includes(scope)?pmhNames:[scope];
 const includes=(scope,dept)=>!scope||departments(scope).includes(dept);
 const text=v=>String(v??'').trim();
 const validCode=v=>!['','-','null'].includes(text(v));
@@ -49,11 +55,12 @@ function build(inventory,inspections,month,scope=''){
  });
  inventory.forEach((r,i)=>{const group=groups.get(text(r['หน่วยงาน']));if(!group)return;const item=latest.get(i);if(ambiguous.has(i)||(item&&item.conflict))group.unknown++;else if(!item)group.uninspected++;else group[status(item.r)]++;});
  const rows=[...groups.values()].filter(g=>includes(scope,g.department));
- if(scope&&!departments(scope).some(d=>groups.has(d)))throw Error('ไม่พบอาคารหรือหน่วยงานนี้ในทะเบียน');
- const missingInventory=scope===utilityScope?utilityDepartments.filter(d=>!groups.has(d)):[];
+ const allowMissing=scope===utilityScope||scope===pairedScope||scope===siriName||pmhNames.includes(scope);
+ if(scope&&!allowMissing&&!departments(scope).some(d=>groups.has(d)))throw Error('ไม่พบอาคารหรือหน่วยงานนี้ในทะเบียน');
+ const missingInventory=scope===utilityScope?utilityDepartments.filter(d=>!groups.has(d)):scope===pairedScope?pairedDepartments.filter(d=>!groups.has(d)):pmhNames.includes(scope)&&!pmhNames.some(d=>groups.has(d))?[pmhLabel]:scope===siriName&&!groups.has(siriName)?[siriName]:[];
  for(const department of missingInventory)rows.push({department,total:0,ready:0,notReady:0,unknown:0,uninspected:0,missingInventory:true});
  const totals=rows.reduce((a,g)=>{for(const k of ['total','ready','notReady','unknown','uninspected'])a[k]+=g[k];return a;},{total:0,ready:0,notReady:0,unknown:0,uninspected:0});
  return {month,scope,rows,totals,unmatched,invalidDates,missingInventory};
 }
-const api={date,status,build,departments,includes,utilityScope};if(typeof module!=='undefined')module.exports=api;root.FireReport=api;
+const api={date,status,build,departments,includes,utilityScope,pmhLabel,pmhNames,libraryName,siriName,pairedScope};if(typeof module!=='undefined')module.exports=api;root.FireReport=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
