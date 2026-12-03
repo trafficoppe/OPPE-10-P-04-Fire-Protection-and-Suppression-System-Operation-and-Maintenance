@@ -16,8 +16,12 @@
  const notAvailable='ยังเชื่อมระบบทะเบียนไม่ได้ กรุณาลองใหม่อีกครั้ง';
  const readError='ยังโหลดข้อมูลไม่ได้ กรุณาลองใหม่อีกครั้ง';
  const writeError='ยังไม่ได้รับคำยืนยันการบันทึก กรุณาตรวจรายการก่อนส่งซ้ำ';
- const approved=(slug)=>typeof ALARM_DEPTS==='object'&&Object.hasOwn(ALARM_DEPTS,slug);
- const sameEndpoint=url=>typeof url==='string'&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url);
+ const QCFG=typeof window.EMERGENCY_LIGHT_QUEUE_CONFIG==='object'?window.EMERGENCY_LIGHT_QUEUE_CONFIG:null;
+ // Pilot: only departments listed in emergency-light-queue.config.js use this page.
+ const approved=(slug)=>typeof ALARM_DEPTS==='object'&&Object.hasOwn(ALARM_DEPTS,slug)&&!!QCFG&&Array.isArray(QCFG.DEPTS)&&QCFG.DEPTS.includes(slug);
+ // Never talk to the shared deployment (v69 still writes straight to the official tabs) or the Mahidol bridge.
+ const BLOCKED=['AKfycby6fRJJsptv_n8bh5CN7kn3NOniSjMPdULbBA0wGHBTdyUGgidUtQjIoLRxVoXhNv-y','AKfycbx_FHCpQsn_cqg35ppC2pNZDBZLocSnG2vYHMGpOce7YopdZFh5zcpigf9al6cd4ze_'];
+ const sameEndpoint=url=>typeof url==='string'&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)&&!BLOCKED.some(id=>url.includes('/'+id+'/'));
  const trustedResponse=/^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com)\//;
  const isRecord=x=>x&&typeof x==='object'&&!Array.isArray(x);
  const pick=(o,keys)=>isRecord(o)?Object.fromEntries(keys.map(k=>[k,o[k]])):null;
@@ -37,8 +41,8 @@
   }catch(_){throw Error(errorText);}finally{clearTimeout(timer);}
  }
  function create(slug,readOnly=false){
-  const address=typeof CONFIG==='object'?CONFIG.GAS_URL:null;
-  const allowedPath=readOnly?[PAGE_PATH+'report/',PAGE_PATH+'report/index.html'].includes(page.pathname):page.pathname===PAGE_PATH+'emergency-light.html';
+  const address=QCFG?QCFG.GAS_URL:null;
+  const allowedPath=readOnly?[PAGE_PATH+'report/',PAGE_PATH+'report/index.html'].includes(page.pathname):page.pathname===PAGE_PATH+'emergency-light-queue.html';
   if(local||page.origin!==PAGE_HOST||!allowedPath||window.top!==window||!approved(slug)||!sameEndpoint(address)){
    return async()=>{throw Error(notAvailable);};
   }
@@ -66,5 +70,5 @@
    return {status:'success',[key]:result[key].map(row=>pick(row,fields))};
   };
  }
- window.FireLightPublicApi=Object.freeze({create:slug=>create(slug),createReport:slug=>create(slug,true),isLocal:local});
+ window.FireLightPublicApi=Object.freeze({isPilot:slug=>approved(slug),create:slug=>create(slug),createReport:slug=>create(slug,true),isLocal:local});
 })();

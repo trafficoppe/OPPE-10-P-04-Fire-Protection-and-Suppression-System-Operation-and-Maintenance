@@ -6,7 +6,9 @@
  *
  * Script properties:
  *   EMERGENCY_LIGHT_QUEUE_BOOK_ID           queue spreadsheet (created by elqSetup, owned by the deploying account)
- *   EMERGENCY_LIGHT_QUEUE_REVIEWERS_JSON    {"<หน่วยงาน>":["reviewer@mahidol.ac.th",...]}  (optional; native operators also allowed)
+ *   EMERGENCY_LIGHT_QUEUE_OPEN_DEPTS_JSON   ["<หน่วยงาน>",...]  departments whose queue is open. Missing/empty = closed for all
+ *                                           (fail closed). Set to [] to pause new submissions; queued rows stay and can be reviewed.
+ *   EMERGENCY_LIGHT_QUEUE_REVIEWERS_JSON    {"<หน่วยงาน>":["reviewer@mahidol.ac.th",...]}  the ONLY accounts that may approve
  *   EMERGENCY_LIGHT_PUBLIC_LIMITS_JSON      optional {"globalPer10Min":120,"deptPer10Min":40,"deptPerDay":400}
  */
 const ELQ_SHEET_ = 'คิวรอตรวจรับ';
@@ -17,6 +19,13 @@ const ELQ_ST_ = Object.freeze({pending:'รอตรวจสอบ', approve:'�
 const ELQ_DEFAULT_LIMITS_ = Object.freeze({globalPer10Min:120, deptPer10Min:40, deptPerDay:400});
 // Fields that may ever leave the system without login. Names, notes, floor, photos and ids of people are never public.
 const ELQ_PUBLIC_HISTORY_FIELDS_ = Object.freeze(['inspectionDate','testStatus','batteryStatus']);
+/** Pilot switch: only listed departments may send to the queue. Unset, empty or unreadable = closed. */
+function elqDeptOpen_(dept) {
+  try {
+    const open = JSON.parse(PropertiesService.getScriptProperties().getProperty('EMERGENCY_LIGHT_QUEUE_OPEN_DEPTS_JSON') || '[]');
+    return Array.isArray(open) && open.includes(dept);
+  } catch (_) { return false; }
+}
 
 function elqBook_() {
   const id = String(PropertiesService.getScriptProperties().getProperty('EMERGENCY_LIGHT_QUEUE_BOOK_ID') || '').trim();
@@ -72,6 +81,7 @@ function elqReceiveLocked_(data) {
     const mode = fireLightPublicMode_(data.action);
     if (mode !== 'add' && mode !== 'inspect') throw Error('invalid');
     const dept = fireLightPublicDepartment_(data.dept), req = eliReq_(data.requestId), payload = data.payload, now = new Date();
+    if (!elqDeptOpen_(dept)) return fireLightPublicReply_({status: 'queue_closed'});   // nothing written anywhere
     let row, digest;
     const ss = eliBook_(), registry = eliRows_(ss, ELI_REG_, ELI_REG_H_);   // official tabs: READ ONLY here
     if (mode === 'add') {
@@ -128,7 +138,7 @@ function elqReviewerOk_(dept, email) {
   if (!/^[^@\s]+@mahidol\.ac\.th$/.test(email)) return false;
   const p = PropertiesService.getScriptProperties();
   const has = raw => { try { const c = JSON.parse(raw || '{}'); return Array.isArray(c[dept]) && c[dept].some(v => String(v).trim().toLowerCase() === email); } catch (_) { return false; } };
-  return has(p.getProperty('EMERGENCY_LIGHT_QUEUE_REVIEWERS_JSON')) || has(p.getProperty('EMERGENCY_LIGHT_NATIVE_ASSET_OPERATORS_JSON'));
+  return has(p.getProperty('EMERGENCY_LIGHT_QUEUE_REVIEWERS_JSON'));   // explicit list only
 }
 /** Imports one approved queue row into the official tabs. Idempotent: re-running never duplicates (request id). */
 function elqImportRow_(sh, rowIndex, reviewer) {
@@ -183,6 +193,12 @@ function elqSetup() {
   }
   const rule = SpreadsheetApp.newDataValidation().requireValueInList([ELQ_ST_.pending, ELQ_ST_.approve, ELQ_ST_.reject, ELQ_ST_.done, ELQ_ST_.fail], true).setAllowInvalid(false).build();
   sh.getRange(2, ELQ_C_.status + 1, sh.getMaxRows() - 1, 1).setDataValidation(rule);
+  // Reviewers may change only the status column (O); everything else stays editable by the owner only.
+  const lock = sh.getProtections(SpreadsheetApp.ProtectionType.SHEET)[0] || sh.protect();
+  lock.setDescription('คิวตรวจรับ: ผู้ตรวจรับแก้ได้เฉพาะคอลัมน์สถานะ').setUnprotectedRanges([sh.getRange(2, ELQ_C_.status + 1, sh.getMaxRows() - 1, 1)]);
+  const me = Session.getEffectiveUser().getEmail();
+  lock.getEditors().forEach(u => { if (u.getEmail() !== me) lock.removeEditor(u); });
+  if (lock.canDomainEdit()) lock.setDomainEdit(false);
   if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'elqOnEdit')) ScriptApp.newTrigger('elqOnEdit').forSpreadsheet(book).onEdit().create();
   return id;
 }
