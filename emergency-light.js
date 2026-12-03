@@ -2,23 +2,49 @@
  'use strict';
  const $=id=>document.getElementById(id), allowedStatus=['ปกติ','ไม่ปกติ'];
  const panels=['inventory','adding','inspecting'].map($);
- const unavailable='ยังไม่ได้เชื่อมระบบทะเบียนสำหรับผู้ได้รับอนุญาต';
- const denied='บัญชีนี้ไม่ได้รับสิทธิ์ในหน่วยงานนี้';
+ const unavailable='ยังเชื่อมระบบทะเบียนไม่ได้ กรุณาลองใหม่อีกครั้ง';
  let dept='', slug='', selected=null, generation=0, busy=false, ready=false;
  const pending=new Map();
+ const checkedTtl=10*60*1000;
+ let checkedMemory=new Map(), visibleItems=[], checkedTimer;
+ const checkedKey=()=> 'oppe.emergency-light.confirmed.v1.'+(demo?'demo.':'public.')+slug;
+ function recentChecks(now){
+  const recent=new Map();
+  const accept=entry=>{
+   if(!Array.isArray(entry)||entry.length!==3)return;
+   const [id,at,outcome]=entry;
+   if(!str(id,120)||!Number.isFinite(at)||at>now||now-at>=checkedTtl||!['normal','fault'].includes(outcome))return;
+   const previous=recent.get(id);
+   if(!previous||at>previous.at)recent.set(id,{at,outcome});
+  };
+  try{
+   const data=JSON.parse(window.localStorage.getItem(checkedKey())||'[]');
+   if(Array.isArray(data))data.slice(-500).forEach(accept);
+  }catch(_){}
+  checkedMemory.forEach(({at,outcome},id)=>accept([id,at,outcome]));
+  checkedMemory=recent;
+  return recent;
+ }
+ function rememberChecked(asset){
+  const at=Date.now(), recent=recentChecks(at);
+  recent.set(asset.assetId,{at,outcome:asset.testStatus==='ปกติ'&&asset.batteryStatus==='ปกติ'?'normal':'fault'});
+  const stored=[...recent].sort((a,b)=>a[1].at-b[1].at).slice(-500).map(([id,value])=>[id,value.at,value.outcome]);
+  try{window.localStorage.setItem(checkedKey(),JSON.stringify(stored));}catch(_){}
+ }
  const months=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
- let historyRows=null,historyGeneration=0,historyAssetId=null,historyOpener=null;
+ let historyRows=null,historyGeneration=0,historyAssetId=null,historyPdfAsset=null,historyOpener=null;
  const state=()=>$('notice');const msg=text=>{const list=!$('inventory').hidden;state().textContent=text;state().className=list&&text?'a11y-status':'';$('inventory-notice').textContent=list?text:'';};
  const pick=id=>{generation++;panels.forEach(p=>{p.hidden=p.id!==id;});msg('');};
  const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
  const createButton=(label,cb,cls)=>{const b=node('button',label,cls);b.type='button';b.addEventListener('click',cb);return b;};
  function outputError(code,fallback){
-  if(code==='unauthorized'||code==='ACCESS_DENIED')return denied;
+  if(code==='unauthorized'||code==='ACCESS_DENIED'||code==='connection_expired')return unavailable;
   if(code==='duplicate_asset'||code==='duplicate_asset_no'||code==='ASSET_EXISTS')return 'ตัวที่นี้มีในทะเบียนของหน่วยงานแล้ว';
   if(code==='invalid'||code==='validation'||code==='INVALID_INPUT')return 'ข้อมูลไม่ถูกต้อง กรุณาตรวจข้อมูลแล้วลองใหม่';
   if(code==='invalid_asset')return 'ไม่พบโคมไฟตัวนี้ในทะเบียนของหน่วยงาน';
   if(code==='request_conflict')return 'รหัสคำขอไม่ตรงกับข้อมูล กรุณาตรวจประวัติก่อนส่งใหม่';
   if(code==='busy')return 'ระบบกำลังบันทึกรายการอื่น กรุณาลองอีกครั้ง';
+  if(code==='rate_limited')return 'มีการส่งข้อมูลจำนวนมากในช่วงนี้ กรุณารอสักครู่แล้วส่งใหม่ (รายการที่ส่งแล้วไม่สูญหาย)';
   if(code==='unavailable'||code==='source_error'||code==='SCHEMA_NOT_READY')return 'ยังอ่านหรือบันทึกข้อมูลไม่ได้ กรุณาตรวจการตั้งค่าฐานข้อมูล';
   return fallback;
  }
@@ -28,7 +54,7 @@
  const str=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n;
  const assetOK=r=>r&&str(r.assetId,120)&&str(r.assetNo,40)&&str(r.location,200);
  const recordOK=r=>r&&iso(r.inspectionDate)&&allowedStatus.includes(r.testStatus)&&allowedStatus.includes(r.batteryStatus);
- const transport=window.FireLightTransport;
+ const transport=window.FireLightPublicApi;
  const demo=transport.isLocal;
  let callBackend=null;
  function rpc(name,...args){
@@ -43,30 +69,87 @@
  }
  function attempt(kind,data){const key=kind+'|'+JSON.stringify(data);if(!pending.has(key))pending.set(key,newId());return {key,id:pending.get(key)};}
  function formBusy(form,on){busy=on;form.querySelectorAll('button,input,textarea').forEach(el=>{el.disabled=on;});}
- function setReady(on){ready=on;$('add').disabled=!on;}
+ let exportBusy=false;
+ function updateExportButton(){$('inventory-pdf').disabled=!ready||!visibleItems.length||exportBusy;}
+ function setReady(on){ready=on;$('add').disabled=!on;updateExportButton();}
  function showRows(items){
-  const fragment=document.createDocumentFragment();
+  const fragment=document.createDocumentFragment(), now=Date.now(), recent=recentChecks(now);
+  const unchecked=[], checked=[];
   for(const asset of items){
-   const card=node('article','','asset-card');
+   if(recent.has(asset.assetId))checked.push(asset);else unchecked.push(asset);
+  }
+  let refreshAt=Infinity;
+  for(const asset of unchecked.concat(checked)){
+   const state=recent.get(asset.assetId);
+   const card=node('article','','asset-card'+(state?' is-checked-'+state.outcome:''));
    card.append(node('p','ตัวที่ '+asset.assetNo),node('p','จุดติดตั้ง '+asset.location));
+   if(state){
+    refreshAt=Math.min(refreshAt,state.at+checkedTtl);
+    const badges=node('div','','asset-check-status');
+    badges.append(node('span','✓ ส่งผลแล้ว · รอตรวจสอบ','asset-check-badge'));
+    if(state.outcome==='fault')badges.append(node('span','แจ้งข้อบกพร่อง','asset-check-badge asset-fault-badge'));
+    card.append(badges);
+   }
    const buttons=node('div','','row-actions');
    buttons.append(createButton('ประวัติการตรวจ',e=>openHistory(asset,e.currentTarget)),createButton('ตรวจ',()=>openInspect(asset),'inspect-action'));
    card.append(buttons);fragment.append(card);
   }
   $('items').replaceChildren(fragment);
+  clearTimeout(checkedTimer);
+  if(refreshAt<Infinity)checkedTimer=setTimeout(()=>{
+   if(!$('inventory').hidden&&!$('history').open&&!busy&&ready)showRows(visibleItems);
+  },Math.max(1,refreshAt-Date.now()));
  }
+ async function exportInventory(){
+  if(!ready||!visibleItems.length||exportBusy)return;
+  const status=$('inventory-export-status'), value=$('inventory-pdf-year');
+  if(!value.reportValidity())return;
+  const year=Number(value.value)-543, assets=visibleItems.slice(), hasChanged=()=>context!==generation;
+  const context=generation;
+  if(!Number.isInteger(year)||year<1957||year>Number(today().slice(0,4))){status.textContent='กรุณาระบุปี พ.ศ. ให้ถูกต้อง';return;}
+  exportBusy=true;value.disabled=true;updateExportButton();status.textContent='กำลังอ่านประวัติ 0/'+assets.length+' โคม…';
+  const entries=new Array(assets.length);let next=0,completed=0,failed=false;
+  async function worker(){
+   while(!failed&&!hasChanged()&&next<assets.length){
+    const i=next++,asset=assets[i];
+    try{
+     const data=await rpc('listEmergencyLightAssetHistory',dept,asset.assetId);
+     if(data?.status!=='success'||!Array.isArray(data.rows)||!data.rows.every(recordOK))throw Error('history');
+     entries[i]={asset,rows:data.rows};
+     if(!hasChanged())status.textContent='กำลังอ่านประวัติ '+(++completed)+'/'+assets.length+' โคม…';
+    }catch(_){failed=true;}
+   }
+  }
+  try{
+   await Promise.all(Array.from({length:Math.min(3,assets.length)},worker));
+   if(hasChanged()){status.textContent='';return;}
+   if(failed){status.textContent='อ่านประวัติบางโคมไม่สำเร็จ ยังไม่ได้ดาวน์โหลดไฟล์เพื่อให้รายงานไม่ตกหล่น กรุณาลองใหม่';return;}
+   status.textContent='กำลังจัดทำ PDF '+assets.length+' หน้า…';
+   const saved=await window.FireLightPdf.downloadAll(entries,dept,year,()=>!hasChanged());
+   status.textContent=saved?'ดาวน์โหลด PDF ครบ '+assets.length+' โคมแล้ว':'';
+  }catch(_){if(!hasChanged())status.textContent='สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่';}
+  finally{exportBusy=false;value.disabled=false;updateExportButton();}
+ }
+ $('inventory-pdf').addEventListener('click',exportInventory);
+ const exportYear=Number(today().slice(0,4))+543;
+ $('inventory-pdf-year').value=exportYear;$('inventory-pdf-year').max=exportYear;
+
  async function load(success){
   if(!dept||busy)return;
-  selected=null;pick('inventory');const n=generation;setReady(false);$('items').replaceChildren();msg('กำลังโหลดทะเบียน…');
+  selected=null;pick('inventory');const n=generation;setReady(false);$('items').replaceChildren();
+  const retry=$('inventory-retry');retry.hidden=true;
+  const fail=text=>{msg(success?success+' แต่ยังโหลดรายการล่าสุดไม่ได้':text);retry.hidden=false;};
+  msg('กำลังโหลดทะเบียน…');
   try{
    const data=await rpc('listEmergencyLightAssets',dept);
    if(n!==generation)return;
-   if(data?.status!=='success'){msg(outputError(data?.code??data?.status,'ยังโหลดรายการไม่ได้'));return;}
-   if(!Array.isArray(data.items)||!data.items.every(assetOK)){msg('ยังโหลดรายการไม่ได้เนื่องจากรูปแบบข้อมูลไม่ตรง');return;}
-   showRows(data.items);setReady(true);msg(success||(!data.items.length?'ยังไม่มีรายการในหน่วยงานนี้':'พบ '+data.items.length+' รายการ'));
-  }catch(e){if(n===generation)msg(e.message||'ยังโหลดทะเบียนไม่ได้');}
+   if(data?.status!=='success'){fail(outputError(data?.code??data?.status,'ยังโหลดรายการไม่ได้'));return;}
+   if(!Array.isArray(data.items)||!data.items.every(assetOK)){fail('ยังโหลดรายการไม่ได้เนื่องจากรูปแบบข้อมูลไม่ตรง');return;}
+   visibleItems=data.items;
+   showRows(visibleItems);setReady(true);msg(success||(!data.items.length?'ยังไม่มีรายการในหน่วยงานนี้':'พบ '+data.items.length+' รายการ'));
+  }catch(e){if(n===generation)fail(e.message||'ยังโหลดทะเบียนไม่ได้');}
  }
- function openAdd(){if(!ready||busy)return;selected=null;$('add-form').reset();pick('adding');$('number').focus();}
+ function openAdd(){if(!ready||busy)return;showReceipt();selected=null;$('add-form').reset();pick('adding');$('number').focus();}
  const inspectorMemory=new Map();
  const inspectorKey=()=>slug?'oppe.emergency-light.inspector.'+(demo?'demo':'private')+'.v1.'+slug:null;
  const lastInspector=()=>{const key=inspectorKey();if(!key)return '';if(inspectorMemory.has(key))return inspectorMemory.get(key);try{const name=(demo?window.localStorage:window.sessionStorage).getItem(key);return str(name,150)?name.trim():'';}catch(_){return '';}};
@@ -77,7 +160,7 @@
   $('inspectorName').value='';$('clear-inspector').hidden=true;$('inspectorName').focus();
  });
  function openInspect(asset){
-  if(!ready||busy)return;selected=asset;const f=$('inspect-form');f.reset();pick('inspecting');
+  if(!ready||busy)return;showReceipt();selected=asset;const f=$('inspect-form');f.reset();pick('inspecting');
   $('targetNumber').value=asset.assetNo;$('targetLocation').value=asset.location;$('inspectionDate').value=$('inspectionDate').max=today();
   f.elements.testStatus.value=f.elements.batteryStatus.value='ปกติ';recallInspector();
  }
@@ -99,12 +182,11 @@
    entries.sort((a,b)=>b.inspectionDate.localeCompare(a.inspectionDate));const r=entries[0];
    const ok=r.testStatus==='ปกติ'&&r.batteryStatus==='ปกติ', tr=node('tr','',ok?'passed':'anomaly');
    const label=node('td');label.append(node('span',ok?'ใช้งานได้':'ไม่ผ่าน','history-badge '+(ok?'pass':'fail')));
-   const inspector=node('td',typeof r.inspectorName==='string'&&r.inspectorName?r.inspectorName:'-','inspector-cell');inspector.title=inspector.textContent;
-   tr.append(month,status(r.testStatus),status(r.batteryStatus),label,inspector);f.append(tr);
+   const date=node('td',shortDate.format(new Date(r.inspectionDate+'T00:00:00Z')));
+   tr.append(month,status(r.testStatus),status(r.batteryStatus),label,date);f.append(tr);
    entries.forEach(e=>{
     resultCount++;
-    const text=shortDate.format(new Date(e.inspectionDate+'T00:00:00Z'))+' · ทดสอบ: '+e.testStatus+' · แบตเตอรี่: '+e.batteryStatus+
-      (e.inspectorName?' · ผู้ตรวจ: '+e.inspectorName:'')+(e.note?' · หมายเหตุ: '+e.note:'');
+    const text=shortDate.format(new Date(e.inspectionDate+'T00:00:00Z'))+' · ทดสอบ: '+e.testStatus+' · แบตเตอรี่: '+e.batteryStatus;
     details.append(node('li',text));
    });
   });
@@ -115,7 +197,8 @@
  }
  async function openHistory(asset,opener){
   if(!ready||busy)return;
-  const n=++historyGeneration;historyAssetId=asset.assetId;historyOpener=opener;historyRows=null;
+  const n=++historyGeneration;historyAssetId=asset.assetId;historyPdfAsset=null;historyOpener=opener;historyRows=null;
+  $('history-pdf').hidden=true;$('history-pdf').disabled=false;
   $('history-controls').hidden=$('history-table').hidden=$('history-details').hidden=true;
   $('history-rows').replaceChildren();$('history-year').replaceChildren();$('history-detail-rows').replaceChildren();
   $('history-target').textContent='ตัวที่ '+asset.assetNo;historyMsg('');$('history-wait').hidden=false;
@@ -127,7 +210,7 @@
    $('history-wait').hidden=true;
    if(data?.status!=='success'){historyMsg(outputError(data?.code??data?.status,'เกิดข้อผิดพลาดในการดึงข้อมูล'),true);return;}
    if(!Array.isArray(data.rows)||!data.rows.every(recordOK)){historyMsg('ยังอ่านประวัติไม่ได้เนื่องจากรูปแบบข้อมูลไม่ตรง',true);return;}
-   historyRows=data.rows;
+   historyRows=data.rows;historyPdfAsset=asset;$('history-pdf').hidden=false;
    const currentYear=Number(today().slice(0,4)),years=new Set([currentYear,...historyRows.map(r=>Number(r.inspectionDate.slice(0,4)))]);
    const select=$('history-year');for(const yr of [...years].sort((a,b)=>b-a)){const opt=node('option',String(yr+543));opt.value=String(yr);select.append(opt);}
    select.value=String(currentYear);$('history-controls').hidden=(years.size<=1);
@@ -135,31 +218,55 @@
   }catch(e){if(n===historyGeneration&&historyDialog.open){$('history-wait').hidden=true;historyMsg(e.message||'เกิดข้อผิดพลาดในการดึงข้อมูล',true);}}
  }
  function closeHistory(){
-  historyGeneration++;historyAssetId=null;historyRows=null;
+  historyGeneration++;historyAssetId=null;historyPdfAsset=null;historyRows=null;
   const opener=historyOpener;historyOpener=null;
   if(historyDialog.open)historyDialog.close();
   if(opener)opener.focus();
  }
+ $('history-pdf').addEventListener('click',async e=>{
+  const button=e.currentTarget, current=historyGeneration, asset=historyPdfAsset, rows=historyRows;
+  if(!asset||!rows||button.disabled)return;
+  const year=Number($('history-year').value);button.disabled=true;
+  try{await window.FireLightPdf.download(asset,dept,year,rows);}
+  catch(_){if(current===historyGeneration)historyMsg('สร้าง PDF ไม่สำเร็จ กรุณาลองอีกครั้ง',true);}
+  finally{if(current===historyGeneration)button.disabled=false;}
+ });
  $('history-close').addEventListener('click',closeHistory);
  historyDialog.addEventListener('cancel',e=>{e.preventDefault();closeHistory();});
  $('history-year').addEventListener('change',e=>historyYear(Number(e.currentTarget.value)));
+ function showReceipt(kind,r){
+  const box=$('receipt');if(!r){box.hidden=true;return;}
+  $('receipt-ref').textContent=r.reference;
+  $('receipt-detail').textContent=(kind==='add'?'โคมใหม่จะแสดงในทะเบียนหลังเจ้าหน้าที่ตรวจรับ':'ผลตรวจจะแสดงในประวัติหลังเจ้าหน้าที่ตรวจรับ ไม่เปลี่ยนสถานะการตรวจเดิมก่อนตรวจรับ')+(r.duplicate?' · ส่งซ้ำ ใช้เลขอ้างอิงเดิม ไม่เพิ่มรายการใหม่':'');
+  box.hidden=false;box.focus();
+ }
  async function save(form,kind,name,data){
   if(busy)return;
-  let done=false;try{
+  let done=false,receipt=null;try{
    const {id,key}=attempt(kind,data);formBusy(form,true);msg('กำลังบันทึก…');
    const resp=await rpc(name,dept,data,id);
-   if(resp?.status!=='success'){msg(outputError(resp?.code??resp?.status,'ยังไม่ได้ยืนยันการบันทึก'));return;}
-   if(resp.requestId!==id){msg('ยังไม่ได้ยืนยันการบันทึก กรุณาตรวจรายการก่อนส่งซ้ำ');return;}
+   if(resp?.status!=='success'&&resp?.status!=='received'){msg(outputError(resp?.code??resp?.status,'ยังไม่ได้ยืนยันการบันทึก'));return;}
+   receipt=resp.status==='received'?resp:null;
+   if(resp.requestId!==id||(kind==='inspect'&&!demo&&resp.assetId!==data.assetId)){
+    msg('ยังไม่ได้ยืนยันการบันทึก กรุณาตรวจรายการก่อนส่งซ้ำ');return;
+   }
    pending.delete(key);done=true;
-   if(kind==='inspect')rememberInspector(data.inspectorName);
+   if(kind==='inspect'){rememberChecked(data);rememberInspector(data.inspectorName);}
   }catch(e){msg(e.message||'ยังไม่ได้ยืนยันการบันทึก');}
   finally{formBusy(form,false);}
-  if(done)load(kind==='add'?'เพิ่มรายการแล้ว':'บันทึกผลตรวจแล้ว');
+  if(done&&receipt){
+   selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('รับข้อมูลแล้ว รอตรวจสอบ เลขอ้างอิง '+receipt.reference);showReceipt(kind,receipt);
+  }else if(done&&kind==='inspect'){
+   selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('บันทึกผลตรวจแล้ว');
+  }else if(done)load('เพิ่มรายการแล้ว');
  }
  $('add-form').addEventListener('submit',e=>{
   e.preventDefault();const f=e.currentTarget;if(!ready||busy||!f.reportValidity())return;
-  const assetNo=$('number').value.trim(),location=$('location').value.trim();
-  if(!str(assetNo,40)||!str(location,200)){msg('กรุณากรอกตัวที่และจุดติดตั้ง');return;}
+  const assetNo=$('number').value.trim(),point=$('location').value.trim(),floor=$('installationFloor').value.trim();
+  if(!str(assetNo,40)||!str(point,200)||!str(floor,50)){msg('กรุณากรอกตัวที่ จุดติดตั้ง และชั้นที่ติดตั้ง');return;}
+  // Keep the existing location field and registry columns compatible with the current backend.
+  const location=point+' | ชั้นที่ติดตั้ง: '+floor;
+  if(!str(location,200)){msg('จุดติดตั้งและชั้นรวมกันยาวเกินไป กรุณาย่อจุดติดตั้ง');return;}
   save(f,'add','addEmergencyLightAsset',{assetNo,location});
  });
  $('inspect-form').addEventListener('submit',e=>{
@@ -170,6 +277,11 @@
   save(f,'inspect','inspectEmergencyLightAsset',{assetId:selected.assetId,inspectionDate,testStatus,batteryStatus,inspectorName,note});
  });
  $('add').addEventListener('click',openAdd);
+ $('inventory-retry').addEventListener('click',()=>{
+  if(busy||!dept||$('inventory-retry').hidden)return;
+  if(!demo)callBackend=transport.create(slug);
+  load();
+ });
  document.querySelectorAll('[data-back]').forEach(b=>b.addEventListener('click',()=>load()));
  function start(){
   const vals=new URLSearchParams(window.location.search).getAll('dept');
