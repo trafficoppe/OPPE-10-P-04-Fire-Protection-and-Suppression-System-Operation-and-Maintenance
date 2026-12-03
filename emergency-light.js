@@ -1,5 +1,19 @@
 (() => {
  'use strict';
+ // Preserve the existing direct link for the traffic pilot without rerouting other departments.
+ const url=window.location;
+ const requestDept=new URLSearchParams(url.search).getAll('dept');
+ const queueConfig=window.EMERGENCY_LIGHT_QUEUE_CONFIG;
+ const target=queueConfig?.GAS_URL;
+ if(url.origin==='https://trafficoppe.github.io' &&
+    url.pathname==='/OPPE-10-P-04-Fire-Protection-and-Suppression-System-Operation-and-Maintenance/emergency-light.html' &&
+    window.top===window && requestDept.length===1 && requestDept[0]==='traffic' &&
+    queueConfig?.DEPTS?.includes('traffic') && typeof target==='string' &&
+    /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(target) &&
+    !/\/s\/(?:AKfycby6|AKfycbx_)/.test(target)) {
+   url.replace('emergency-light-queue.html?dept=traffic');
+   return;
+ }
  const $=id=>document.getElementById(id), allowedStatus=['ปกติ','ไม่ปกติ'];
  const panels=['inventory','adding','inspecting'].map($);
  const unavailable='ยังไม่ได้เชื่อมระบบทะเบียนสำหรับผู้ได้รับอนุญาต';
