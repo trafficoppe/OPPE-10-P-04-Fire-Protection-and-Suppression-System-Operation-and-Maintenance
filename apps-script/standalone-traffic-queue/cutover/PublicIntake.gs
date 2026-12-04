@@ -12,12 +12,27 @@ function doPost(e) {
     try { body = JSON.parse(raw); } catch (_) { return fireLightPublicError_(Error('invalid')); }
     const mode = fireLightPublicMode_(body && body.action);
     if ((mode !== 'add' && mode !== 'inspect')) return fireLightPublicError_(Error('invalid'));
+    const immediate=PropertiesService.getScriptProperties().getProperty('P04_IMMEDIATE_PUBLIC_ENABLE')==='true';
+    if (immediate && body.protocol!=='immediate-v1') return fireLightPublicReply_({status:'upgrade_required'});
+    if (body.protocol!==undefined && body.protocol!=='immediate-v1') return fireLightPublicError_(Error('invalid'));
     lock = LockService.getScriptLock();
     if (!lock.tryLock(12000)) return fireLightPublicError_(Error('busy'));
-    return elqReceiveLocked_(body);
-  } finally {
+    if (immediate) return eliImmediate_(mode,body);
+    const {protocol, ...legacy}=body;
+    return elqReceiveLocked_(legacy);
+  } catch(e) { return fireLightPublicError_(e); } finally {
     if (lock && lock.hasLock()) lock.releaseLock();
   }
+}
+function eliImmediate_(mode, body) {
+  if (!eliFieldSet_(body,['action','dept','requestId','payload','protocol'])) throw Error('invalid');
+  const dept=fireLightPublicDepartment_(body.dept), requestId=eliReq_(body.requestId);
+  if (!elqDeptOpen_(dept)) return fireLightPublicReply_({status:'queue_closed'});
+  if (!elqRateOk_(dept,new Date())) return fireLightPublicReply_({status:'rate_limited'});
+  if (typeof P04DirectWriter==='undefined') return fireLightPublicError_(Error('unavailable'));
+  const out=P04DirectWriter.p04SaveImmediate(mode,dept,requestId,body.payload);
+  if (!out||typeof out.status!=='string') return fireLightPublicError_(Error('unavailable'));
+  return fireLightPublicReply_(out);
 }
 // Read only. Run from the project editor after entering the three dedicated workbook settings.
 function p04CheckTarget() {
@@ -302,6 +317,7 @@ function elqPublicHistoryRow_(r, ss) {
   const full = {inspectionDate: eliDisplayDate_(r[3], ss), testStatus: String(r[6] || ''), batteryStatus: String(r[7] || '')};
   const out = {};
   ELQ_PUBLIC_HISTORY_FIELDS_.forEach(k => { out[k] = full[k]; });
+  if (String(r[10]).startsWith('web:')) out.selfReported=true;
   return out;
 }
 

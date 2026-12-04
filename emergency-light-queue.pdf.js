@@ -65,6 +65,7 @@
    write(row?Number(row.inspectionDate.slice(8,10))+' '+month+' '+String(year+543).slice(-2):month,mid(0),y,15,62);
    if(!row)return;
    check(mid(row.testStatus===normal?1:2),y);check(mid(row.batteryStatus===normal?3:4),y);
+   if(row.selfReported)write('ส่งผ่านเว็บ',mid(6),y,13, 60);
    const name=typeof row.inspectorName==='string'?row.inspectorName.trim():'';
    if(name){
     ctx.font='14px FireLightSarabun';
@@ -76,6 +77,7 @@
     } else write(name,mid(5),y,14,60);
    }
   });
+  if([...latest.values()].some(r=>r.selfReported))write('ส่งผ่านเว็บ: ผู้กรอกแจ้งผลโดยไม่ยืนยันตัวตน',x[0],bottom+14,14,464,'left');
   const foot=[28,78,255,567], y=[602,627,654,697];
   rect(foot[0],y[0],foot[3]-foot[0],y[3]-y[0]);foot.slice(1,3).forEach(v=>line(v,y[0],v,y[3]));y.slice(1,3).forEach(v=>line(foot[0],v,foot[3],v));
   ['ลำดับ','รายละเอียดการตรวจสอบ','วิธีปฏิบัติและข้อสังเกต'].forEach((h,i)=>write(h,(foot[i]+foot[i+1])/2,614.5,15));
