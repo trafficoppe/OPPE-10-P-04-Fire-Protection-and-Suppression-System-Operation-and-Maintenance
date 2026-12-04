@@ -76,4 +76,50 @@ check('split path: unsigned inspection -> authorized import -> masked history fo
   assert.deepEqual(Object.keys(h.rows[0]).sort(),['batteryStatus','inspectionDate','testStatus']);
   assert.equal(h.rows[0].inspectionDate,'2020-02-01');
 });
+
+const departments={"traffic":"งานจราจรและความปลอดภัย","mlc":"ศูนย์การเรียนรู้มหิดล","sitthakarn":"มหิดลสิทธาคาร","siriwittaya":"อาคารสิริวิทยา","salaya":"อาคารศาลายา กองกายภาพฯ","substation":"สถานีไฟฟ้าย่อยมหิดล","wastewater":"อาคารบำบัดน้ำเสีย"};
+const setOpen=ds=>{pubProps.EMERGENCY_LIGHT_QUEUE_OPEN_DEPTS_JSON=JSON.stringify(ds);};
+const readHistory=(dept,assetId)=>{const action='emergency_light_history_public'; return pub.get({parameter:{action,dept,assetId},parameters:{action:[action],dept:[dept],assetId:[assetId]}});};
+const submit=(dept,action,requestId,payload)=>pub.post({postData:{contents:JSON.stringify({action,dept,requestId,payload})}});
+const testReviewers={};
+function approveDept(i,email) {
+  qsh.data[i-1][14]='อนุมัติ';
+  run.onEdit({source:qi,range:qsh.getRange(i,15),value:'อนุมัติ',oldValue:'รอตรวจสอบ',user:{getEmail:()=>email}});
+}
+check('new departments stay closed until enabled and show no official records',()=>{
+  for(const slug of Object.keys(departments).filter(s=>s!=='traffic')){
+    assert.equal(list(slug).status,'queue_closed');
+    assert.equal(submit(slug,'emergency_light_add_public','test-closed-queue-'+slug,{assetNo:'01',location:'Mock'}).status,'queue_closed');
+  }
+});
+for(const [slug,label] of Object.entries(departments)) {
+  check(slug+': no login, add and inspect through queue, correct old tabs and no public names/notes',()=>{
+    setOpen(Object.values(departments));
+    const account=slug+'@mahidol.ac.th';testReviewers[label]=[account];
+    p.P04_IMPORT_REVIEWERS_JSON=JSON.stringify(testReviewers);
+    const before=officialWrites;
+    assert.equal(submit(slug,'emergency_light_add_public','test-seven-add-01-'+slug,{assetNo:'99',location:'Mock '+slug}).status,'received');
+    assert.equal(officialWrites,before);
+    if(slug!=='traffic'){
+      approveDept(qsh.data.length,'traffic@mahidol.ac.th');
+      assert.equal(officialWrites,before);
+    }
+    approveDept(qsh.data.length,account);
+    assert.equal(officialWrites,before+1);
+    const asset=list(slug).items.find(o=>o.assetNo==='99');
+    assert.equal(asset.location,'Mock '+slug);
+    if(slug!=='traffic'){
+      assert.equal(readHistory('traffic',asset.assetId).status,'invalid_asset');
+      assert.equal(submit('traffic','emergency_light_inspect_public','test-cross-dept-'+slug,{assetId:asset.assetId,inspectionDate:'2020-01-01',testStatus:'ปกติ',batteryStatus:'ปกติ',inspectorName:'Private Name'}).status,'invalid_asset');
+    }
+    const result=submit(slug,'emergency_light_inspect_public','test-seven-inspect-'+slug,{assetId:asset.assetId,inspectionDate:'2020-01-01',testStatus:'ปกติ',batteryStatus:'ปกติ',inspectorName:'Private Name',note:'Private note'});
+    assert.equal(result.status,'received');
+    approveDept(qsh.data.length,account);
+    assert.equal(officialWrites,before+2);
+    const h=readHistory(slug,asset.assetId);
+    assert.equal(h.status,'success'); assert.equal(h.rows.length,1);
+    assert.deepEqual(Object.keys(h.rows[0]).sort(),['batteryStatus','inspectionDate','testStatus']);
+  });
+}
+
 console.log(n+'/'+n+' checks passed on mock sheets; no production access.');

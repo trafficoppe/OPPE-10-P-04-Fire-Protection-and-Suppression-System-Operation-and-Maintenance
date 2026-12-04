@@ -1,3 +1,3 @@
-// Pilot: these departments use the no-login page with the review queue; the others keep the original page.
-const QUEUE_PILOT=['traffic'];
+// The shared queue config determines which departments use the no-login page.
+const QUEUE_PILOT=window.EMERGENCY_LIGHT_QUEUE_CONFIG?.DEPTS || ['traffic'];
 const dept=new URLSearchParams(location.search).get('dept');if(!Object.hasOwn(ALARM_DEPTS,dept)){document.getElementById('department').textContent='ไม่พบหน่วยงาน';}else{document.getElementById('department').textContent=ALARM_DEPTS[dept];document.getElementById('extinguisher').href='list.html?dept='+encodeURIComponent(dept);document.getElementById('alarm').href=(QUEUE_PILOT.includes(dept)?'emergency-light-queue.html':'emergency-light.html')+'?dept='+encodeURIComponent(dept);}

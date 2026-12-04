@@ -11,7 +11,7 @@ function doPost(e) {
     let body;
     try { body = JSON.parse(raw); } catch (_) { return fireLightPublicError_(Error('invalid')); }
     const mode = fireLightPublicMode_(body && body.action);
-    if ((mode !== 'add' && mode !== 'inspect') || body.dept !== 'traffic') return fireLightPublicError_(Error('invalid'));
+    if ((mode !== 'add' && mode !== 'inspect')) return fireLightPublicError_(Error('invalid'));
     lock = LockService.getScriptLock();
     if (!lock.tryLock(12000)) return fireLightPublicError_(Error('busy'));
     return elqReceiveLocked_(body);
@@ -43,7 +43,7 @@ const ELI_REPLIES_ = {
  request_conflict:'รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว',
  busy:'ระบบกำลังบันทึกรายการอื่น โปรดลองใหม่ด้วยรหัสเดิม'
 };
-const ELI_SLUGS_ = Object.freeze({traffic:'งานจราจรและความปลอดภัย'});
+const ELI_SLUGS_ = Object.freeze({"traffic":"งานจราจรและความปลอดภัย","mlc":"ศูนย์การเรียนรู้มหิดล","sitthakarn":"มหิดลสิทธาคาร","siriwittaya":"อาคารสิริวิทยา","salaya":"อาคารศาลายา กองกายภาพฯ","substation":"สถานีไฟฟ้าย่อยมหิดล","wastewater":"อาคารบำบัดน้ำเสีย"});
 
 function eliFail_(status){return {status,message:ELI_REPLIES_[status]};}
 
@@ -152,6 +152,7 @@ function fireLightPublicGet_(event) {
   try{
     const params=fireLightPublicValidateParams_(event,mode==='list'?['action','dept']:['action','dept','assetId']);
     const dept=fireLightPublicDepartment_(params.dept);
+    if (params.dept!=='traffic' && !elqDeptOpen_(dept)) return fireLightPublicReply_({status:'queue_closed'});
     const id=mode==='history'?eliAssetReq_(params.assetId):null;
     const ss=eliBook_(), registry=eliRows_(ss,ELI_REG_,ELI_REG_H_);
     if(mode==='list'){

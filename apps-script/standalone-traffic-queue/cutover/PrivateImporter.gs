@@ -14,7 +14,7 @@ const P04_IMP_REPLIES_ = {
  request_conflict:'รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว',
  busy:'ระบบกำลังบันทึกรายการอื่น โปรดลองใหม่ด้วยรหัสเดิม'
 };
-const P04_IMP_SLUGS_ = Object.freeze({traffic:'งานจราจรและความปลอดภัย'});
+const P04_IMP_SLUGS_ = Object.freeze({"traffic":"งานจราจรและความปลอดภัย","mlc":"ศูนย์การเรียนรู้มหิดล","sitthakarn":"มหิดลสิทธาคาร","siriwittaya":"อาคารสิริวิทยา","salaya":"อาคารศาลายา กองกายภาพฯ","substation":"สถานีไฟฟ้าย่อยมหิดล","wastewater":"อาคารบำบัดน้ำเสีย"});
 
 function p04ImpFail_(status){return {status,message:P04_IMP_REPLIES_[status]};}
 
@@ -150,7 +150,7 @@ function p04QueueApprove_(e) {
   const rng=e&&e.range, book=e&&e.source, queueId=cfg('QUEUE_ID');
   if(cfg('ENABLE')!=='true'||!cfg('PROJECT_ID')||ScriptApp.getScriptId()!==cfg('PROJECT_ID')||
       !rng||!book||!queueId||book.getId()!==queueId||queueId===cfg('TARGET_ID'))return;
-  const sh=rng.getSheet(), row=rng.getRow(), col=P04_IMPQ_C_.status+1, dept=P04_IMP_SLUGS_.traffic;
+  const sh=rng.getSheet(), row=rng.getRow(), col=P04_IMPQ_C_.status+1;
   if(sh.getParent().getId()!==queueId||String(sh.getSheetId())!==cfg('QUEUE_GID')||
       sh.getName()!==P04_IMPQ_SHEET_||row<2||rng.getColumn()!==col||
       rng.getNumColumns()!==1||rng.getNumRows()!==1)return;
@@ -159,7 +159,7 @@ function p04QueueApprove_(e) {
   if(value!==P04_IMPQ_ST_.approve&&value!==P04_IMPQ_ST_.reject)return;
   let reviewers;
   try{reviewers=JSON.parse(cfg('REVIEWERS_JSON'));}catch(_){return;}
-  if(!/^[^@\s]+@mahidol\.ac\.th$/.test(reviewer)||!Array.isArray(reviewers)||!reviewers.includes(reviewer)||
+  if(!/^[^@\s]+@mahidol\.ac\.th$/.test(reviewer)||!reviewers||typeof reviewers!=='object'||
       ![P04_IMPQ_ST_.pending,P04_IMPQ_ST_.fail].includes(before))return;
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(25000)){console.warn('P-04 importer busy; verify queue row before retry');return;}
@@ -168,7 +168,11 @@ function p04QueueApprove_(e) {
     const header=sh.getRange(1,1,1,P04_IMPQ_HEAD_.length).getValues()[0];
     if(!P04_IMPQ_HEAD_.every((h,i)=>header[i]===h))return;
     const q=sh.getRange(row,1,1,P04_IMPQ_HEAD_.length).getValues()[0];
-    if(q[P04_IMPQ_C_.dept]!==dept||q[P04_IMPQ_C_.status]!==value||!/^EL\d{6}-[A-Z2-9]{6}$/.test(String(q[P04_IMPQ_C_.ref])))return;
+    const dept=q[P04_IMPQ_C_.dept];
+    if(!Object.values(P04_IMP_SLUGS_).includes(dept)||q[P04_IMPQ_C_.status]!==value||!/^EL\d{6}-[A-Z2-9]{6}$/.test(String(q[P04_IMPQ_C_.ref])))return;
+    // Legacy array grants Traffic only; new maps grant explicit named teams.
+    const allowed=Array.isArray(reviewers)?(dept===P04_IMP_SLUGS_.traffic?reviewers:[]):(Object.prototype.hasOwnProperty.call(reviewers,dept)?reviewers[dept]:[]);
+    if(!Array.isArray(allowed)||!allowed.includes(reviewer))return;
     const finish=(status,note)=>{sh.getRange(row,col,1,4).setValues([[status,reviewer,p04ImpStamp_(new Date()),note]]);SpreadsheetApp.flush();};
     if(value===P04_IMPQ_ST_.reject){finish(P04_IMPQ_ST_.reject,'ไม่นำเข้า');return;}
     // Stable across reviewers, so a retry after a partial failure cannot duplicate a row.
