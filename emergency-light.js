@@ -11,7 +11,7 @@
     queueConfig?.DEPTS?.includes(requestDept[0]) && typeof target==='string' &&
     /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(target) &&
     !/\/s\/(?:AKfycby6|AKfycbx_)/.test(target)) {
-   url.replace('emergency-light-queue.html?dept='+encodeURIComponent(requestDept[0]));
+   url.replace('emergency-light-queue.html?dept='+encodeURIComponent(requestDept[0])+'&v=20261204-save2');
    return;
  }
  const $=id=>document.getElementById(id), allowedStatus=['ปกติ','ไม่ปกติ'];

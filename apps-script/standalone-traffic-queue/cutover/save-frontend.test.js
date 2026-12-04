@@ -1,0 +1,36 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const root=path.join(__dirname,'../../..');
+const js=fs.readFileSync(path.join(root,'emergency-light-queue.js'),'utf8');
+const src=js.slice(js.indexOf(' async function findSavedAsset('),js.indexOf(" $('add-form').addEventListener"));
+const a={assetNo:'4',location:'ห้องทดสอบ | ชั้นที่ติดตั้ง: 1'}, assetId='11111111-1111-1111-1111-111111111111';
+async function run(k, result, items, override=a){
+ const log=[];let calls=0,finished=0;
+ const fn=vm.runInNewContext(src+';save',{
+ busy:false,dept:'งานจำลอง',demo:false,selected:null,visibleItems:[],assetOK:x=>x&&x.assetNo&&x.location,
+ rpc:async name=>{calls++; if(name==='listEmergencyLightAssets')return {status:'success',items};if(result instanceof Error)throw result;return result;},
+ formBusy:(form,b)=>log.push(b),msg:x=>log.push(x),attempt:async()=>({id:'same-request-id',key:'k',slot:'s'}),finishAttempt:()=>{finished++;},
+ outputError:(code,fallback)=>code||fallback,rememberChecked:()=>{},rememberInspector:()=>{},pick:()=>{},showRows:()=>{},setReady:()=>{},
+ load:x=>log.push(x),showReceipt:()=>{throw Error('Unexpected queue')}
+ });
+ await fn({},k,k==='add'?'addEmergencyLightAsset':'inspectEmergencyLightAsset',override);
+ return {last:log.filter(x=>typeof x==='string').at(-1),calls,finished};
+}
+(async()=>{
+ const found='โคมนี้มีในทะเบียนแล้ว ไม่ได้เพิ่มรายการซ้ำ', added='บันทึกโคมใหม่ในทะเบียนแล้ว';
+ assert.deepEqual(await run('add',{status:'success',requestId:'same-request-id',assetId},[]),{last:added,calls:1,finished:1});
+ assert.deepEqual(await run('add',{status:'duplicate_asset'},[a]),{last:found,calls:2,finished:1});
+ assert.deepEqual(await run('add',new Error('timed out'),[a]),{last:found,calls:2,finished:1});
+ assert.deepEqual(await run('add',{status:'duplicate_asset'},[{...a,location:'ที่อื่น'}]),{last:'duplicate_asset',calls:2,finished:0});
+ assert.deepEqual(await run('add',new Error('timed out'),[]),{last:'timed out',calls:2,finished:0});
+ assert.deepEqual(await run('inspect',{status:'success',requestId:'same-request-id',assetId},[],{assetId}),{last:'บันทึกผลตรวจในประวัติแล้ว',calls:1,finished:1});
+ assert.deepEqual(await run('inspect',new Error('timed out'),[a]),{last:'timed out',calls:1,finished:0});
+ const routes=fs.readFileSync(path.join(root,'inspection-choice.js'),'utf8');
+ for(const s of ['traffic','mlc','sitthakarn','siriwittaya','salaya','substation','wastewater']){
+  const els={department:{},extinguisher:{},alarm:{}};
+  vm.runInNewContext(routes,{window:{EMERGENCY_LIGHT_QUEUE_CONFIG:{DEPTS:[s]}},ALARM_DEPTS:{[s]:'Unit'},location:{search:'?dept='+s},URLSearchParams,document:{getElementById:k=>els[k]}});
+  assert.equal(els.alarm.href,'emergency-light-queue.html?dept='+s+'&v=20261204-save2');
+  assert.equal(els.extinguisher.href,'list.html?dept='+s);
+ }
+ console.log('7 save outcomes and all 7 routes passed; no live data used.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
