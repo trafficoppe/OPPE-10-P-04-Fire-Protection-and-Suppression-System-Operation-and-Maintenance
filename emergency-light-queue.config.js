@@ -3,5 +3,5 @@
 // While it is empty the page refuses to send anything (fails closed).
 window.EMERGENCY_LIGHT_QUEUE_CONFIG=Object.freeze({
  GAS_URL:'https://script.google.com/macros/s/AKfycbz3J0JBkI6J5tvUiqSLbE_JokHeTVD7bEMDa6_JOpif45qr7esUFPSOnYcUVeqQa8vWaA/exec',
- DEPTS:['traffic']
+ DEPTS:Object.freeze(["traffic","mlc","sitthakarn","siriwittaya","salaya","substation","wastewater"])
 });
