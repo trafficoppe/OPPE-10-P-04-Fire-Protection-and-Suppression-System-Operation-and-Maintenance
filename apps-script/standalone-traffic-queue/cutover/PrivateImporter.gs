@@ -98,7 +98,7 @@ function p04ImpAddCore_(department,asset,requestId,actor){
   if(!p04ImpFieldSet_(asset,['assetNo','location']))throw Error('invalid');
   const req=p04ImpReq_(requestId);
   const assetNo=p04ImpText_(asset.assetNo,40,true),location=p04ImpText_(asset.location,200,true);
-  const digest=p04ImpKey_([department,actor,assetNo,location]);
+  const digest=(actor==='p04-immediate-public-v1'?'web:':'')+p04ImpKey_([department,actor,assetNo,location]);
   const ss=p04ImpBook_(), b=p04ImpRows_(ss,P04_IMP_REG_,P04_IMP_REG_H_);
   p04ImpRows_(ss,P04_IMP_HIST_,P04_IMP_HIST_H_,true);
   const same=b.rows.filter(r=>r[2]===department&&r[5]===req);
@@ -124,14 +124,15 @@ function p04ImpInspectCore_(department,inspection,requestId,actor){
   const floor=p04ImpText_(inspection.floor,50,false), name=p04ImpText_(inspection.inspectorName,150,true),note=p04ImpText_(inspection.note,2000,false,true);
   const ss=p04ImpBook_(), assets=p04ImpRows_(ss,P04_IMP_REG_,P04_IMP_REG_H_),asset=p04ImpAsset_(assets.rows,department,assetId);
   const log=p04ImpRows_(ss,P04_IMP_HIST_,P04_IMP_HIST_H_);
-  const digest=p04ImpKey_([department,actor,assetId,inspectionDate,t,b,floor,name,note]);
+  const direct=actor==='p04-immediate-public-v1';
+  const digest=(direct?'web:':'')+p04ImpKey_([department,actor,assetId,inspectionDate,t,b,floor,name,note]);
   const same=log.rows.filter(r=>r[2]===department&&r[0]===req);
   if(same.length>1)throw Error('unavailable');
   if(same.length){
    if(same[0][10]!==digest)throw Error('request_conflict');
    return {status:'success',requestId:req,assetId,inspectionDate,duplicate:true};
   }
-  p04ImpStore_(ss,log,P04_IMP_HIST_,P04_IMP_HIST_H_,[req,p04ImpStamp_(now),department,inspectionDate,p04ImpSafe_(String(asset[4])),p04ImpSafe_(floor),t,b,p04ImpSafe_(name),p04ImpSafe_(note),digest,assetId,p04ImpSafe_(String(asset[3]))]);
+  p04ImpStore_(ss,log,P04_IMP_HIST_,P04_IMP_HIST_H_,[req,p04ImpStamp_(now),department,inspectionDate,p04ImpSafe_(String(asset[4])),p04ImpSafe_(floor),t,b,p04ImpSafe_(name),p04ImpSafe_(direct?'[บันทึกจากเว็บ ไม่ยืนยันตัวตน] '+note:note),digest,assetId,p04ImpSafe_(String(asset[3]))]);
   return {status:'success',requestId:req,assetId,inspectionDate};
  }
 }

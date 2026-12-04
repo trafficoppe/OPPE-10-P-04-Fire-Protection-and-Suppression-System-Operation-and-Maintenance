@@ -123,3 +123,75 @@ for(const [slug,label] of Object.entries(departments)) {
 }
 
 console.log(n+'/'+n+' checks passed on mock sheets; no production access.');
+
+const directSource=readFileSync(join(__dirname,'DirectWriter.gs'),'utf8');
+const appId='separate-public-test-project';
+const writer=runInNewContext(importer+'\n'+directSource+'\np04SaveImmediate',{...services,ScriptApp:{getScriptId:()=>appId}});
+const locks=new Set();
+const lockFor=k=>({tryLock(){if(locks.has(k))return false;locks.add(k);return true},hasLock(){return locks.has(k)},releaseLock(){locks.delete(k)}});
+const direct=runInNewContext(intake+'\n({get:doGet,post:doPost})',{...services,
+ PropertiesService:{getScriptProperties:()=>({getProperty:k=>pubProps[k]})},
+ LockService:{getScriptLock:()=>lockFor('public')},
+ P04DirectWriter:{p04SaveImmediate:writer},
+ CacheService:{getScriptCache:()=>({get:()=>null,put(){}})},
+ ContentService:{MimeType:{JSON:'json'},createTextOutput:data=>({setMimeType(){return JSON.parse(data)}})}});
+p.P04_IMMEDIATE_CALLER_ID=appId;
+p.P04_IMMEDIATE_WRITER_ENABLE='true';
+pubProps.P04_IMMEDIATE_PUBLIC_ENABLE='true';
+setOpen(Object.values(departments));
+const immediate=(dept,kind,req,payload,protocol='immediate-v1')=>direct.post({postData:{contents:JSON.stringify({
+ action:'emergency_light_'+kind+'_public',dept,requestId:req,payload,protocol
+})}});
+const directHist=(dept,assetId)=>direct.get({parameter:{action:'emergency_light_history_public',dept,assetId}});
+const queueCount=qsh.data.length;
+const regCount=reg.data.length;
+const histCount=hist.data.length;
+const addPayload={assetNo:'0009',location:'=ตัวอย่างข้อมูล'};
+check('direct: old frontend request does not write',()=>{
+ assert.equal(immediate('traffic','add','synthetic-no-write-01',addPayload,null).status,'upgrade_required');
+ assert.equal(reg.data.length,regCount);
+});
+check('direct: shared writer guard fails closed',()=>{
+ p.P04_IMMEDIATE_CALLER_ID='different-project';
+ assert.equal(immediate('traffic','add','synthetic-no-write-02',addPayload).status,'unauthorized');
+ p.P04_IMMEDIATE_CALLER_ID=appId;
+ p.P04_IMMEDIATE_WRITER_ENABLE='false';
+ assert.equal(immediate('traffic','add','synthetic-no-write-02',addPayload).status,'queue_closed');
+ p.P04_IMMEDIATE_WRITER_ENABLE='true';
+ assert.equal(reg.data.length,regCount);
+});
+check('direct: busy legacy lock does not write or queue',()=>{
+ blocked=true;
+ assert.equal(immediate('traffic','add','synthetic-no-write-03',addPayload).status,'busy');
+ blocked=false;
+ assert.equal(reg.data.length,regCount);
+ assert.equal(qsh.data.length,queueCount);
+});
+for(const slug of Object.keys(departments)){
+ check('direct '+slug+': register and history committed before acknowledgement; retry and privacy',()=>{
+  const req='synthetic-add-'+slug+'-01';
+  const ir='synthetic-inspect-'+slug+'-01';
+  const initialAdd=reg.data.length,initialInspect=hist.data.length;
+  const a=immediate(slug,'add',req,addPayload);
+  assert.equal(a.status,'success');assert.equal(reg.data.length,initialAdd+1);
+  assert.deepEqual(Array.from(reg.data.at(-1).slice(2,5)),[departments[slug],'0009',"'=ตัวอย่างข้อมูล"]);
+  assert.equal(immediate(slug,'add',req,addPayload).duplicate,true);
+  assert.equal(immediate(slug,'add',req,{...addPayload,location:'เปลี่ยน'}).status,'request_conflict');
+  assert.equal(immediate(slug,'add',req+'x',addPayload).status,'duplicate_asset');
+  const entry={assetId:a.assetId,inspectionDate:'2020-01-01',testStatus:'ปกติ',batteryStatus:'ไม่ปกติ',inspectorName:'ส่วนตัว',note:'ไม่เผยแพร่',floor:'1'};
+  const other=slug==='traffic'?'siriwittaya':'traffic';
+  assert.equal(immediate(other,'inspect',ir,entry).status,'invalid_asset');
+  assert.equal(immediate(slug,'inspect',ir,entry).status,'success');
+  assert.equal(hist.data.length,initialInspect+1);assert.equal(hist.data.at(-1)[11],a.assetId);
+  assert.match(hist.data.at(-1)[9],/ไม่ยืนยันตัวตน/);
+  assert.equal(immediate(slug,'inspect',ir,entry).duplicate,true);
+  assert.equal(immediate(slug,'inspect',ir,{...entry,testStatus:'ไม่ปกติ'}).status,'request_conflict');
+  const h=directHist(slug,a.assetId);
+  assert.equal(h.status,'success');assert.equal(h.rows.length,1);
+  assert.deepEqual(Object.keys(h.rows[0]).sort(),['batteryStatus','inspectionDate','selfReported','testStatus']);
+  assert.equal(h.rows[0].selfReported,true);
+  assert.equal(qsh.data.length,queueCount);assert.equal(reg.data.length,initialAdd+1);assert.equal(hist.data.length,initialInspect+1);
+ });
+}
+assert.equal(reg.data.length,regCount+7);assert.equal(hist.data.length,histCount+7);
+console.log(n+'/34 total checks passed on mock sheets; no production access.');

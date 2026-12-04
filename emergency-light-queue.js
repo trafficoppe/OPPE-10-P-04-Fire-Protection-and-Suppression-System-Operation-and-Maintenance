@@ -11,24 +11,24 @@
  function recentChecks(now){
   const recent=new Map();
   const accept=entry=>{
-   if(!Array.isArray(entry)||entry.length!==3)return;
-   const [id,at,outcome]=entry;
+   if(!Array.isArray(entry)||![3,4].includes(entry.length))return;
+   const [id,at,outcome,saved]=entry;
    if(!str(id,120)||!Number.isFinite(at)||at>now||now-at>=checkedTtl||!['normal','fault'].includes(outcome))return;
    const previous=recent.get(id);
-   if(!previous||at>previous.at)recent.set(id,{at,outcome});
+   if(!previous||at>previous.at)recent.set(id,{at,outcome,saved:saved===true});
   };
   try{
    const data=JSON.parse(window.localStorage.getItem(checkedKey())||'[]');
    if(Array.isArray(data))data.slice(-500).forEach(accept);
   }catch(_){}
-  checkedMemory.forEach(({at,outcome},id)=>accept([id,at,outcome]));
+  checkedMemory.forEach(({at,outcome,saved},id)=>accept([id,at,outcome,saved]));
   checkedMemory=recent;
   return recent;
  }
- function rememberChecked(asset){
+ function rememberChecked(asset,saved){
   const at=Date.now(), recent=recentChecks(at);
-  recent.set(asset.assetId,{at,outcome:asset.testStatus==='ปกติ'&&asset.batteryStatus==='ปกติ'?'normal':'fault'});
-  const stored=[...recent].sort((a,b)=>a[1].at-b[1].at).slice(-500).map(([id,value])=>[id,value.at,value.outcome]);
+  recent.set(asset.assetId,{at,saved:saved===true,outcome:asset.testStatus==='ปกติ'&&asset.batteryStatus==='ปกติ'?'normal':'fault'});
+  const stored=[...recent].sort((a,b)=>a[1].at-b[1].at).slice(-500).map(([id,value])=>[id,value.at,value.outcome,value.saved]);
   try{window.localStorage.setItem(checkedKey(),JSON.stringify(stored));}catch(_){}
  }
  const months=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
@@ -44,6 +44,7 @@
   if(code==='invalid_asset')return 'ไม่พบโคมไฟตัวนี้ในทะเบียนของหน่วยงาน';
   if(code==='request_conflict')return 'รหัสคำขอไม่ตรงกับข้อมูล กรุณาตรวจประวัติก่อนส่งใหม่';
   if(code==='busy')return 'ระบบกำลังบันทึกรายการอื่น กรุณาลองอีกครั้ง';
+  if(code==='upgrade_required')return 'กรุณาโหลดหน้าเว็บใหม่ก่อนบันทึกรายการ';
   if(code==='queue_closed')return 'ขณะนี้ปิดรับรายการชั่วคราว กรุณาแจ้งเจ้าหน้าที่งานจราจรฯ (รายการที่ส่งไปแล้วไม่สูญหาย)';
   if(code==='rate_limited')return 'มีการส่งข้อมูลจำนวนมากในช่วงนี้ กรุณารอสักครู่แล้วส่งใหม่ (รายการที่ส่งแล้วไม่สูญหาย)';
   if(code==='unavailable'||code==='source_error'||code==='SCHEMA_NOT_READY')return 'ยังอ่านหรือบันทึกข้อมูลไม่ได้ กรุณาตรวจการตั้งค่าฐานข้อมูล';
@@ -87,7 +88,7 @@
    if(state){
     refreshAt=Math.min(refreshAt,state.at+checkedTtl);
     const badges=node('div','','asset-check-status');
-    badges.append(node('span','✓ ส่งผลแล้ว · รอตรวจสอบ','asset-check-badge'));
+    badges.append(node('span',state.saved?'✓ บันทึกผลตรวจแล้ว':'✓ ส่งผลแล้ว · รอตรวจสอบ','asset-check-badge'));
     if(state.outcome==='fault')badges.append(node('span','แจ้งข้อบกพร่อง','asset-check-badge asset-fault-badge'));
     card.append(badges);
    }
@@ -182,19 +183,19 @@
    }
    entries.sort((a,b)=>b.inspectionDate.localeCompare(a.inspectionDate));const r=entries[0];
    const ok=r.testStatus==='ปกติ'&&r.batteryStatus==='ปกติ', tr=node('tr','',ok?'passed':'anomaly');
-   const label=node('td');label.append(node('span',ok?'ใช้งานได้':'ไม่ผ่าน','history-badge '+(ok?'pass':'fail')));
+   const label=node('td');label.append(node('span',r.selfReported?'ผลที่แจ้ง: '+(ok?'ปกติ':'ไม่ปกติ'):(ok?'ใช้งานได้':'ไม่ผ่าน'),'history-badge '+(ok?'pass':'fail')));
    const date=node('td',shortDate.format(new Date(r.inspectionDate+'T00:00:00Z')));
    tr.append(month,status(r.testStatus),status(r.batteryStatus),label,date);f.append(tr);
    entries.forEach(e=>{
     resultCount++;
-    const text=shortDate.format(new Date(e.inspectionDate+'T00:00:00Z'))+' · ทดสอบ: '+e.testStatus+' · แบตเตอรี่: '+e.batteryStatus;
+    const text=shortDate.format(new Date(e.inspectionDate+'T00:00:00Z'))+' · ทดสอบ: '+e.testStatus+' · แบตเตอรี่: '+e.batteryStatus+(e.selfReported?' · ส่งผ่านเว็บ ไม่ยืนยันตัวตน':'');
     details.append(node('li',text));
    });
   });
   $('history-rows').replaceChildren(f);$('history-detail-rows').replaceChildren(details);
   $('history-details').open=false;$('history-details').hidden=!resultCount;
   $('history-detail-toggle').textContent='ผลตรวจทั้งหมด ('+resultCount+')';
-  historyMsg(resultCount?'':'ไม่มีผลตรวจในปี พ.ศ. '+(year+543));
+  historyMsg(!resultCount?'ไม่มีผลตรวจในปี พ.ศ. '+(year+543):groups.some(g=>g.some(r=>r.selfReported))?'ผลที่แจ้งผ่านเว็บเป็นข้อมูลที่ผู้กรอกส่งโดยไม่ยืนยันตัวตน':'');
  }
  async function openHistory(asset,opener){
   if(!ready||busy)return;
@@ -252,14 +253,14 @@
     msg('ยังไม่ได้ยืนยันการบันทึก กรุณาตรวจรายการก่อนส่งซ้ำ');return;
    }
    pending.delete(key);done=true;
-   if(kind==='inspect'){rememberChecked(data);rememberInspector(data.inspectorName);}
+   if(kind==='inspect'){rememberChecked(data,resp.status==='success');rememberInspector(data.inspectorName);}
   }catch(e){msg(e.message||'ยังไม่ได้ยืนยันการบันทึก');}
   finally{formBusy(form,false);}
   if(done&&receipt){
    selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('รับข้อมูลแล้ว รอตรวจสอบ เลขอ้างอิง '+receipt.reference);showReceipt(kind,receipt);
   }else if(done&&kind==='inspect'){
-   selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('บันทึกผลตรวจแล้ว');
-  }else if(done)load('เพิ่มรายการแล้ว');
+   selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('บันทึกผลตรวจในประวัติแล้ว');
+  }else if(done)load('บันทึกโคมใหม่ในทะเบียนแล้ว');
  }
  $('add-form').addEventListener('submit',e=>{
   e.preventDefault();const f=e.currentTarget;if(!ready||busy||!f.reportValidity())return;

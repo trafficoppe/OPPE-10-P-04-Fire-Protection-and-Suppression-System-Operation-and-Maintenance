@@ -54,8 +54,13 @@
    if(write){
     const payload=args[1],requestId=args[2];
     if(!isRecord(payload)||typeof requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9-]{15,79}$/.test(requestId))throw Error('ข้อมูลไม่ถูกต้อง กรุณาตรวจข้อมูลแล้วลองใหม่');
-    const result=await request(address,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,dept:slug,requestId,payload})},25000,writeError);
-    // No-login submissions are queued for staff review: the server answers "received" + a reference number.
+    const result=await request(address,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,dept:slug,requestId,payload,protocol:'immediate-v1'})},40000,writeError);
+    if(result.status==='success'){
+     if(result.requestId!==requestId||typeof result.assetId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result.assetId)||
+       (method==='inspectEmergencyLightAsset'&&result.assetId!==payload.assetId))throw Error(writeError);
+     return {status:'success',requestId,assetId:result.assetId,duplicate:result.duplicate===true};
+    }
+    // During deployment only, existing queue receipts are reported as queued, never as saved.
     if(result.status!=='received')return {status:result.status};
     if(result.requestId!==requestId||typeof result.reference!=='string'||!/^EL\d{6}-[A-Z2-9]{6}$/.test(result.reference))throw Error(writeError);
     if(method==='inspectEmergencyLightAsset'&&result.assetId!==payload.assetId)throw Error(writeError);
@@ -65,7 +70,7 @@
    if(history){if(typeof args[1]!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args[1]))throw Error('ไม่พบโคมไฟตัวนี้ในทะเบียนของหน่วยงาน');url.searchParams.set('assetId',args[1]);}
    const result=await request(url.href,{method:'GET'},20000,readError); // Apps Script cold starts can exceed 10 s
    if(result.status!=='success')return {status:result.status};
-   const key=history?'rows':'items',fields=history?['inspectionDate','testStatus','batteryStatus']:['assetId','assetNo','location']; // public: approved columns only
+   const key=history?'rows':'items',fields=history?['inspectionDate','testStatus','batteryStatus','selfReported']:['assetId','assetNo','location']; // public: approved columns only
    if(!Array.isArray(result[key]))throw Error(readError);
    return {status:'success',[key]:result[key].map(row=>pick(row,fields))};
   };
