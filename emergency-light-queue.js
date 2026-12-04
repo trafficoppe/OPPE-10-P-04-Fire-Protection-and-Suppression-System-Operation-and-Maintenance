@@ -44,7 +44,7 @@
   if(code==='invalid_asset')return 'ไม่พบโคมไฟตัวนี้ในทะเบียนของหน่วยงาน';
   if(code==='request_conflict')return 'รหัสคำขอไม่ตรงกับข้อมูล กรุณาตรวจประวัติก่อนส่งใหม่';
   if(code==='busy')return 'ระบบกำลังบันทึกรายการอื่น กรุณาลองอีกครั้ง';
-  if(code==='upgrade_required')return 'กรุณาโหลดหน้าเว็บใหม่ก่อนบันทึกรายการ';
+  if(code==='upgrade_required')return 'หน้าเว็บนี้เป็นเวอร์ชันเก่า กรุณารีเฟรชหน้าแล้วลองบันทึกอีกครั้ง';
   if(code==='queue_closed')return 'ขณะนี้ปิดรับรายการชั่วคราว กรุณาแจ้งเจ้าหน้าที่งานจราจรฯ (รายการที่ส่งไปแล้วไม่สูญหาย)';
   if(code==='rate_limited')return 'มีการส่งข้อมูลจำนวนมากในช่วงนี้ กรุณารอสักครู่แล้วส่งใหม่ (รายการที่ส่งแล้วไม่สูญหาย)';
   if(code==='unavailable'||code==='source_error'||code==='SCHEMA_NOT_READY')return 'ยังอ่านหรือบันทึกข้อมูลไม่ได้ กรุณาตรวจการตั้งค่าฐานข้อมูล';
@@ -258,25 +258,47 @@
   $('receipt-detail').textContent=(kind==='add'?'โคมใหม่จะแสดงในทะเบียนหลังเจ้าหน้าที่ตรวจรับ':'ผลตรวจจะแสดงในประวัติหลังเจ้าหน้าที่ตรวจรับ ไม่เปลี่ยนสถานะการตรวจเดิมก่อนตรวจรับ')+(r.duplicate?' · ส่งซ้ำ ใช้เลขอ้างอิงเดิม ไม่เพิ่มรายการใหม่':'');
   box.hidden=false;box.focus();
  }
+ async function findSavedAsset(data){
+  try{
+   const result=await rpc('listEmergencyLightAssets',dept);
+   if(result?.status!=='success'||!Array.isArray(result.items)||!result.items.every(assetOK))return false;
+   const norm=s=>String(s).normalize('NFC').trim();
+   const label=s=>norm(s).normalize('NFKC').toLowerCase();
+   const same=result.items.filter(a=>label(a.assetNo)===label(data.assetNo));
+   return same.length===1&&norm(same[0].location)===norm(data.location);
+  }catch(_){return false;}
+ }
  async function save(form,kind,name,data){
   if(busy)return;
-  let done=false,receipt=null;try{
-   formBusy(form,true);const {id,key,slot}=await attempt(kind,data);msg('กำลังบันทึก…');
-   const resp=await rpc(name,dept,data,id);
-   if(resp?.status!=='success'&&resp?.status!=='received'){msg(outputError(resp?.code??resp?.status,'ยังไม่ได้ยืนยันการบันทึก'));return;}
-   receipt=resp.status==='received'?resp:null;
-   if(resp.requestId!==id||(kind==='inspect'&&!demo&&resp.assetId!==data.assetId)){
-    msg('ยังไม่ได้ยืนยันการบันทึก กรุณาตรวจรายการก่อนส่งซ้ำ');return;
+  let done=false,receipt=null,already=false;
+  try{
+   formBusy(form,true);msg('กำลังบันทึก…');const {id,key,slot}=await attempt(kind,data);
+   let resp;
+   try{resp=await rpc(name,dept,data,id);}
+   catch(e){
+    if(kind!=='add'||!await findSavedAsset(data))throw e;
+    already=true;
+   }
+   if(!already&&resp?.status!=='success'&&resp?.status!=='received'){
+    const code=resp?.code??resp?.status;
+    if(kind==='add'&&['duplicate_asset','unavailable'].includes(code))already=await findSavedAsset(data);
+    if(!already){msg(outputError(code,'ระบบยังไม่ยืนยันว่าข้อมูลเข้าชีท กรุณาตรวจทะเบียนหรือประวัติก่อนลองอีกครั้ง'));return;}
+   }
+   if(!already){
+    receipt=resp.status==='received'?resp:null;
+    if(resp.requestId!==id||(kind==='inspect'&&!demo&&resp.assetId!==data.assetId)){
+     msg('ระบบยังไม่ยืนยันว่าข้อมูลเข้าชีท กรุณาตรวจทะเบียนหรือประวัติก่อนลองอีกครั้ง');return;
+    }
    }
    finishAttempt(key,slot);done=true;
    if(kind==='inspect'){rememberChecked(data,resp.status==='success');rememberInspector(data.inspectorName);}
-  }catch(e){msg(e.message||'ยังไม่ได้ยืนยันการบันทึก');}
+  }catch(e){msg(e.message||'ระบบยังไม่ยืนยันว่าข้อมูลเข้าชีท');}
   finally{formBusy(form,false);}
   if(done&&receipt){
    selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('รับข้อมูลแล้ว รอตรวจสอบ เลขอ้างอิง '+receipt.reference);showReceipt(kind,receipt);
   }else if(done&&kind==='inspect'){
    selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('บันทึกผลตรวจในประวัติแล้ว');
-  }else if(done)load('บันทึกโคมใหม่ในทะเบียนแล้ว');
+  }else if(done)load(already?'โคมนี้มีในทะเบียนแล้ว ไม่ได้เพิ่มรายการซ้ำ':'บันทึกโคมใหม่ในทะเบียนแล้ว');
  }
  $('add-form').addEventListener('submit',e=>{
   e.preventDefault();const f=e.currentTarget;if(!ready||busy||!f.reportValidity())return;
