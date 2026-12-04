@@ -69,7 +69,23 @@
   const a=crypto.getRandomValues(new Uint8Array(16));a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;
   const s=Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');return s.slice(0,8)+'-'+s.slice(8,12)+'-'+s.slice(12,16)+'-'+s.slice(16,20)+'-'+s.slice(20);
  }
- function attempt(kind,data){const key=kind+'|'+JSON.stringify(data);if(!pending.has(key))pending.set(key,newId());return {key,id:pending.get(key)};}
+ async function attempt(kind,data){
+  const key=kind+'|'+slug+'|'+JSON.stringify(data);
+  let slot=null,id=pending.get(key);
+  try{
+   const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key)));
+   slot='oppe.emergency-light.inflight.v1.'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+   const saved=window.sessionStorage.getItem(slot);
+   if(!id&&saved&&/^[A-Za-z0-9][A-Za-z0-9-]{15,79}$/.test(saved))id=saved;
+  }catch(_){}
+  id=id||newId();pending.set(key,id);
+  try{if(slot)window.sessionStorage.setItem(slot,id);}catch(_){}
+  return {key,id,slot};
+ }
+ function finishAttempt(key,slot){
+  pending.delete(key);
+  try{if(slot)window.sessionStorage.removeItem(slot);}catch(_){}
+ }
  function formBusy(form,on){busy=on;form.querySelectorAll('button,input,textarea').forEach(el=>{el.disabled=on;});}
  let exportBusy=false;
  function updateExportButton(){$('inventory-pdf').disabled=!ready||!visibleItems.length||exportBusy;}
@@ -245,14 +261,14 @@
  async function save(form,kind,name,data){
   if(busy)return;
   let done=false,receipt=null;try{
-   const {id,key}=attempt(kind,data);formBusy(form,true);msg('กำลังบันทึก…');
+   formBusy(form,true);const {id,key,slot}=await attempt(kind,data);msg('กำลังบันทึก…');
    const resp=await rpc(name,dept,data,id);
    if(resp?.status!=='success'&&resp?.status!=='received'){msg(outputError(resp?.code??resp?.status,'ยังไม่ได้ยืนยันการบันทึก'));return;}
    receipt=resp.status==='received'?resp:null;
    if(resp.requestId!==id||(kind==='inspect'&&!demo&&resp.assetId!==data.assetId)){
     msg('ยังไม่ได้ยืนยันการบันทึก กรุณาตรวจรายการก่อนส่งซ้ำ');return;
    }
-   pending.delete(key);done=true;
+   finishAttempt(key,slot);done=true;
    if(kind==='inspect'){rememberChecked(data,resp.status==='success');rememberInspector(data.inspectorName);}
   }catch(e){msg(e.message||'ยังไม่ได้ยืนยันการบันทึก');}
   finally{formBusy(form,false);}
