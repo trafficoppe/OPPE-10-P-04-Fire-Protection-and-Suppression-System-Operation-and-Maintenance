@@ -6,7 +6,7 @@
  let dept='', slug='', selected=null, generation=0, busy=false, ready=false;
  const pending=new Map();
  const checkedTtl=10*60*1000;
- let checkedMemory=new Map(), visibleItems=[], checkedTimer;
+ let checkedMemory=new Map(), visibleItems=[], checkedTimer, spotlightId=null;
  const checkedKey=()=> 'oppe.emergency-light-queue.confirmed.v1.'+(demo?'demo.':'public.')+slug;
  function recentChecks(now){
   const recent=new Map();
@@ -97,10 +97,14 @@
    if(recent.has(asset.assetId))checked.push(asset);else unchecked.push(asset);
   }
   let refreshAt=Infinity;
-  for(const asset of unchecked.concat(checked)){
+  const ordered=unchecked.concat(checked);
+  const first=ordered.findIndex(asset=>asset.assetId===spotlightId);
+  if(first>0)ordered.unshift(ordered.splice(first,1)[0]);
+  for(const asset of ordered){
    const state=recent.get(asset.assetId);
    const card=node('article','','asset-card'+(state?' is-checked-'+state.outcome:''));
    card.append(node('p','ตัวที่ '+asset.assetNo),node('p','จุดติดตั้ง '+asset.location));
+   if(asset.assetId===spotlightId)card.append(node('span','✓ ยืนยันว่ามีในทะเบียน','asset-check-badge'));
    if(state){
     refreshAt=Math.min(refreshAt,state.at+checkedTtl);
     const badges=node('div','','asset-check-status');
@@ -152,14 +156,15 @@
  const exportYear=Number(today().slice(0,4))+543;
  $('inventory-pdf-year').value=exportYear;$('inventory-pdf-year').max=exportYear;
 
- async function load(success){
+ async function load(success, found){
   if(!dept||busy)return;
+  spotlightId=found?.asset.assetId??null;
   selected=null;pick('inventory');const n=generation;setReady(false);$('items').replaceChildren();
   const retry=$('inventory-retry');retry.hidden=true;
   const fail=text=>{msg(success?success+' แต่ยังโหลดรายการล่าสุดไม่ได้':text);retry.hidden=false;};
   msg('กำลังโหลดทะเบียน…');
   try{
-   const data=await rpc('listEmergencyLightAssets',dept);
+   const data=found?{status:'success',items:found.items}:await rpc('listEmergencyLightAssets',dept);
    if(n!==generation)return;
    if(data?.status!=='success'){fail(outputError(data?.code??data?.status,'ยังโหลดรายการไม่ได้'));return;}
    if(!Array.isArray(data.items)||!data.items.every(assetOK)){fail('ยังโหลดรายการไม่ได้เนื่องจากรูปแบบข้อมูลไม่ตรง');return;}
@@ -258,26 +263,26 @@
   $('receipt-detail').textContent=(kind==='add'?'โคมใหม่จะแสดงในทะเบียนหลังเจ้าหน้าที่ตรวจรับ':'ผลตรวจจะแสดงในประวัติหลังเจ้าหน้าที่ตรวจรับ ไม่เปลี่ยนสถานะการตรวจเดิมก่อนตรวจรับ')+(r.duplicate?' · ส่งซ้ำ ใช้เลขอ้างอิงเดิม ไม่เพิ่มรายการใหม่':'');
   box.hidden=false;box.focus();
  }
- async function findSavedAsset(data){
+ async function findSavedAsset(data, confirmedId){
   try{
    const result=await rpc('listEmergencyLightAssets',dept);
    if(result?.status!=='success'||!Array.isArray(result.items)||!result.items.every(assetOK))return false;
    const norm=s=>String(s).normalize('NFC').trim();
    const label=s=>norm(s).normalize('NFKC').toLowerCase();
    const same=result.items.filter(a=>label(a.assetNo)===label(data.assetNo));
-   return same.length===1&&norm(same[0].location)===norm(data.location);
+   const asset=same.length===1?same[0]:null;
+   return asset&&norm(asset.location)===norm(data.location)&&(!confirmedId||asset.assetId===confirmedId)?{asset,items:result.items}:null;
   }catch(_){return false;}
  }
  async function save(form,kind,name,data){
   if(busy)return;
-  let done=false,receipt=null,already=false;
+  let done=false,receipt=null,already=null,found=null;
   try{
    formBusy(form,true);msg('กำลังบันทึก…');const {id,key,slot}=await attempt(kind,data);
    let resp;
    try{resp=await rpc(name,dept,data,id);}
    catch(e){
-    if(kind!=='add'||!await findSavedAsset(data))throw e;
-    already=true;
+    if(kind!=='add'||!(already=await findSavedAsset(data)))throw e;
    }
    if(!already&&resp?.status!=='success'&&resp?.status!=='received'){
     const code=resp?.code??resp?.status;
@@ -290,6 +295,10 @@
      msg('ระบบยังไม่ยืนยันว่าข้อมูลเข้าชีท กรุณาตรวจทะเบียนหรือประวัติก่อนลองอีกครั้ง');return;
     }
    }
+   if(kind==='add'&&!receipt){
+    found=already||await findSavedAsset(data,resp.assetId);
+    if(!found){msg('ระบบรับการบันทึก แต่ยังไม่พบโคมตัวที่ '+data.assetNo+' ในทะเบียนล่าสุด ข้อมูลในฟอร์มยังอยู่ กรุณาตรวจสอบก่อนส่งซ้ำ');return;}
+   }
    finishAttempt(key,slot);done=true;
    if(kind==='inspect'){rememberChecked(data,resp.status==='success');rememberInspector(data.inspectorName);}
   }catch(e){msg(e.message||'ระบบยังไม่ยืนยันว่าข้อมูลเข้าชีท');}
@@ -298,7 +307,10 @@
    selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('รับข้อมูลแล้ว รอตรวจสอบ เลขอ้างอิง '+receipt.reference);showReceipt(kind,receipt);
   }else if(done&&kind==='inspect'){
    selected=null;pick('inventory');showRows(visibleItems);setReady(true);msg('บันทึกผลตรวจในประวัติแล้ว');
-  }else if(done)load(already?'โคมนี้มีในทะเบียนแล้ว ไม่ได้เพิ่มรายการซ้ำ':'บันทึกโคมใหม่ในทะเบียนแล้ว');
+  }else if(done){
+   const label='โคมตัวที่ '+found.asset.assetNo;
+   await load(already?label+' มีในทะเบียนแล้ว ไม่ได้เพิ่มรายการซ้ำ':'บันทึก'+label+' ลงทะเบียนแล้ว',found);
+  }
  }
  $('add-form').addEventListener('submit',e=>{
   e.preventDefault();const f=e.currentTarget;if(!ready||busy||!f.reportValidity())return;
