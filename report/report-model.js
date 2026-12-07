@@ -22,6 +22,14 @@ function date(v){
  m=text(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
  if(m){const d=new Date(+m[1],+m[2]-1,+m[3],+m[4]||0,+m[5]||0,+m[6]||0);return d.getMonth()===+m[2]-1&&d.getDate()===+m[3]?d:null;}return null;
 }
+// Group by the actual inspection day; column A is the receipt time on new rows.
+function inspectionTimestamp(r){
+ return text(r['วันเวลาที่ตรวจ']) || text(r['Column 1']);
+}
+function inspectionDay(r){
+ const selected=text(r['วันที่ตรวจ']);
+ return selected ? date(selected) : date(inspectionTimestamp(r));
+}
 function status(r){
  const result=text(r['สรุปผล']);
  if(['ชำรุด','ผิดปกติ','ไม่ปกติ','ไม่พร้อมใช้งาน'].includes(result))return 'notReady';
@@ -42,7 +50,7 @@ function build(inventory,inspections,month,scope=''){
  for(const key of ['หมายเลขครุภัณฑ์','เลขที่ถัง'])if(validCode(r[key]))add(JSON.stringify([dept,text(r[key])]),i);
  });
  const latest=new Map(),ambiguous=new Set();let unmatched=0,invalidDates=0;
- inspections.forEach((r,row)=>{if(!includes(scope,text(r['หน่วยงาน'])))return;const d=date(r['วันเวลาที่ตรวจ']);if(!d){invalidDates++;return;}if(d.getFullYear()!==year||d.getMonth()+1!==mon)return;
+ inspections.forEach((r,row)=>{if(!includes(scope,text(r['หน่วยงาน'])))return;const d=inspectionDay(r);if(!d){invalidDates++;return;}if(d.getFullYear()!==year||d.getMonth()+1!==mon)return;
  const dept=text(r['หน่วยงาน']);if(!includes(scope,dept))return;
  // Prefer explicit asset column; legacy 'เลขที่ถัง' sometimes stores the asset code.
  const code=validCode(r['รหัสครุภัณฑ์'])?text(r['รหัสครุภัณฑ์']):text(r['เลขที่ถัง']);
@@ -50,8 +58,9 @@ function build(inventory,inspections,month,scope=''){
  if(!candidates||!candidates.size){unmatched++;return;}
  if(candidates.size!==1){for(const i of candidates)ambiguous.add(i);return;}
  const i=[...candidates][0],old=latest.get(i),time=d.getTime();
- if(!old||time>old.time)latest.set(i,{time,row,r,conflict:false});
- else if(time===old.time&&JSON.stringify(old.r)!==JSON.stringify(r))old.conflict=true;
+ const recorded=date(inspectionTimestamp(r))?.getTime() ?? -Infinity;
+ if(!old||time>old.time||(time===old.time&&recorded>old.recorded))latest.set(i,{time,recorded,row,r,conflict:false});
+ else if(time===old.time&&recorded===old.recorded&&JSON.stringify(old.r)!==JSON.stringify(r))old.conflict=true;
  });
  inventory.forEach((r,i)=>{const group=groups.get(text(r['หน่วยงาน']));if(!group)return;const item=latest.get(i);if(ambiguous.has(i)||(item&&item.conflict))group.unknown++;else if(!item)group.uninspected++;else group[status(item.r)]++;});
  const rows=[...groups.values()].filter(g=>includes(scope,g.department));
