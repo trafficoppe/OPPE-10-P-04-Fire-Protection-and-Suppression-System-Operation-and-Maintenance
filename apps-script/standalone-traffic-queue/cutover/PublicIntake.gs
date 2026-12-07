@@ -28,7 +28,7 @@ function eliImmediate_(mode, body) {
   if (!eliFieldSet_(body,['action','dept','requestId','payload','protocol'])) throw Error('invalid');
   const dept=fireLightPublicDepartment_(body.dept), requestId=eliReq_(body.requestId);
   if (!elqDeptOpen_(dept)) return fireLightPublicReply_({status:'queue_closed'});
-  if (!elqRateOk_(dept,new Date())) return fireLightPublicReply_({status:'rate_limited'});
+  if (!elqRateOk_(dept,new Date(),mode==='add')) return fireLightPublicReply_({status:'rate_limited'});
   if (typeof P04DirectWriter==='undefined') return fireLightPublicError_(Error('unavailable'));
   const out=P04DirectWriter.p04SaveImmediate(mode,dept,requestId,body.payload);
   if (!out||typeof out.status!=='string') return fireLightPublicError_(Error('unavailable'));
@@ -237,11 +237,14 @@ function elqLimits_() {
   } catch (_) { return Object.assign({}, ELQ_DEFAULT_LIMITS_); }
 }
 /** Fixed-window counters (script cache). Called inside doPost's script lock, so increments do not race. */
-function elqRateOk_(dept, now) {
-  const c = CacheService.getScriptCache(), lim = elqLimits_();
+function elqRateOk_(dept, now, isRegisterAdd=false) {
+  const c = CacheService.getScriptCache();
+  // Small independent budget for new assets so inspections cannot lock the register.
+  const lim = isRegisterAdd ? {globalPer10Min:30,deptPer10Min:12,deptPerDay:40} : elqLimits_();
   const w10 = Math.floor(now.getTime() / 600000), day = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyyMMdd');
   const d = eliKey_([dept]).slice(0, 16);
   const keys = [['elq:g:' + w10, lim.globalPer10Min, 660], ['elq:d:' + d + ':' + w10, lim.deptPer10Min, 660], ['elq:day:' + d + ':' + day, lim.deptPerDay, 21600 /* cache max; day key also changes daily */]];
+  if (isRegisterAdd) keys.forEach(entry => { entry[0] = 'elq:add:' + entry[0]; });
   const counts = keys.map(([k]) => Number(c.get(k) || 0));
   if (keys.some(([, max], i) => counts[i] >= max)) return false;
   keys.forEach(([k, , ttl], i) => c.put(k, String(counts[i] + 1), ttl));
