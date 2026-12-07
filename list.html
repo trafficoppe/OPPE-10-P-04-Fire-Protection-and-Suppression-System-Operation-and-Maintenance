@@ -114,8 +114,9 @@
                     <input type="text" class="form-control py-2 bg-light" id="extinguisherLocation" readonly>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label text-muted small fw-bold">วันที่ตรวจ</label>
-                    <input type="date" class="form-control py-2" id="inspectionDate" readonly>
+                    <label for="inspectionDate" class="form-label text-muted small fw-bold">วันที่ตรวจ</label>
+                    <input type="date" class="form-control py-2" id="inspectionDate" required aria-describedby="inspectionDateHint">
+                    <div id="inspectionDateHint" class="form-text">เลือกวันที่ตรวจจริง หากบันทึกผลย้อนหลัง</div>
                 </div>
                 <div class="mb-4">
                     <label class="form-label text-muted small fw-bold">ผู้ตรวจ</label>
@@ -177,7 +178,12 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body pt-2 pb-4">
-                    <div id="historyListContainer"></div>
+                    <div id="historyYearControls" class="d-flex flex-wrap align-items-center gap-2 mb-2 d-none">
+                        <label for="historyYearPicker" class="small fw-semibold">ปี พ.ศ.</label>
+                        <select id="historyYearPicker" class="form-select form-select-sm w-auto"></select>
+                        <span id="historyYearMessage" class="small text-muted" role="status"></span>
+                    </div>
+                    <div id="historyListContainer" aria-live="polite"></div>
                 </div>
             </div>
         </div>
@@ -188,7 +194,8 @@
     <script src="config.js"></script>
     <script src="sheet-reader.js"></script><script src="imageSlider.js?v=1.17"></script>
     <script src="inspector-name-cache.js?v=1.7"></script>
-    <script src="script.js?v=1.17"></script>
+    <script src="script.js?v=20261207-ext-history1"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 </body>
 </html>
+

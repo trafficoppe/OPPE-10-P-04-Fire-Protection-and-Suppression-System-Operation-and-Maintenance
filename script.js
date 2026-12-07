@@ -12,33 +12,47 @@ const DEPT_MAP = {
 };
 
 const DEPT_NAME = DEPT_MAP[deptKey] || 'งานจราจรและความปลอดภัย';
-const CACHE_KEY = "gasData_folder_and_sheet_photos_v1_17_" + DEPT_NAME;
+const CACHE_KEY = "gasData_folder_and_sheet_photos_ext_history1_" + DEPT_NAME;
 
 let renderedRecords = [];
 let selectedRecord = null;
-function assetOf(row) { return String(row['หมายเลขครุภัณฑ์'] || row['เลขที่ถัง'] || ''); }
+function extinguisherKey(value) {
+    const v = String(value ?? '').trim();
+    return v && v !== '-' && v.toLowerCase() !== 'null' ? v : '';
+}
+function assetOf(row) {
+    return extinguisherKey(row['หมายเลขครุภัณฑ์']) || extinguisherKey(row['เลขที่ถัง']);
+}
 function prepareRecords(rows) {
-    const counts = new Map();
-    rows.forEach(row => counts.set(assetOf(row), (counts.get(assetOf(row)) || 0) + 1));
-    return rows.map((row, index) => ({...row,
-        _recordKey: JSON.stringify([index, ...Object.values(row)]),
-        _ambiguousAsset: !assetOf(row) || counts.get(assetOf(row)) > 1
-    }));
+    const canonical = new Map(), alias = new Map();
+    const deptCode = (row, code) => JSON.stringify([extinguisherKey(row['หน่วยงาน']), code]);
+    const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+    rows.forEach(row => {
+        const code = assetOf(row), number = extinguisherKey(row['เลขที่ถัง']);
+        if (code) add(canonical, deptCode(row, code));
+        for (const value of new Set([code, number].filter(Boolean))) add(alias, deptCode(row, value));
+    });
+    return rows.map((row, index) => {
+        const code = assetOf(row), k = deptCode(row, code);
+        return {...row, _recordKey: JSON.stringify([index, ...Object.values(row)]),
+            _ambiguousAsset: !code || canonical.get(k) !== 1 ||
+                (!extinguisherKey(row['หมายเลขครุภัณฑ์']) && alias.get(k) !== 1)};
+    });
 }
 function warnDuplicate() {
-    const message = 'รหัสถังซ้ำในฐานข้อมูล ยังแยกประวัติหรือบันทึกของถังนี้ไม่ได้ กรุณาตรวจรหัสก่อน';
+    const message = 'รหัสระบุถังไม่ครบหรือซ้ำในหน่วยงานนี้ กรุณาตรวจทะเบียนก่อนบันทึก';
     if (typeof Swal !== 'undefined') Swal.fire({icon: 'warning', title: 'รหัสถังซ้ำ', text: message});
     else alert(message);
 }
 function openRecord(index) {
     selectedRecord = renderedRecords[index];
-    if (!selectedRecord) return;
+    if (!selectedRecord || selectedRecord._ambiguousAsset) return warnDuplicate();
     openForm(assetOf(selectedRecord), selectedRecord['สถานที่ติดตั้ง'], '', assetOf(selectedRecord));
 }
 function historyRecord(index) {
     const row = renderedRecords[index];
     if (!row || row._ambiguousAsset) return warnDuplicate();
-    showHistoryModal(assetOf(row));
+    showHistoryModal(assetOf(row), extinguisherKey(row['หน่วยงาน']));
 }
 function refillRecord(index) {
     const row = renderedRecords[index];
@@ -72,10 +86,24 @@ function clearCacheAndReload() {
     loadExtinguishers();
 }
 
+function inspectionToday() {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+        timeZone:'Asia/Bangkok', calendar:'gregory', numberingSystem:'latn',
+        year:'numeric', month:'2-digit', day:'2-digit'
+    }).formatToParts(new Date()).map(({type,value})=>[type,value]));
+    return [parts.year,parts.month,parts.day].join('-');
+}
+function validInspectionDay(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value > inspectionToday()) return false;
+    const date = new Date(value+'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
+}
 function openForm(extId, location, imgSrc, assetCode) {
     document.getElementById('extinguisherId').value = extId;
     document.getElementById('extinguisherLocation').value = location;
-    document.getElementById('inspectionDate').valueAsDate = new Date();
+    const dateField = document.getElementById('inspectionDate');
+    dateField.max = inspectionToday();
+    dateField.value = dateField.max;
     
     ['pin', 'gauge', 'hose', 'body', 'lever', 'label', 'installPoint', 'base'].forEach(item => {
         const passRadio = document.getElementById(`${item}_pass`);
@@ -141,7 +169,7 @@ async function loadExtinguishers() {
             const photoRows=await FireSheet.read('https://docs.google.com/spreadsheets/d/1LD5AVbwLV2RplbUYNlzY529rkN41dgvvqcXzGjBFBW8/export?format=csv&gid=62276880');
             allData.forEach(item=>{const matches=photoRows.filter(r=>r['หน่วยงาน']===item['หน่วยงาน']&&String(r['หมายเลขครุภัณฑ์']||'').trim()===String(item['หมายเลขครุภัณฑ์']||'').trim()&&String(r['เลขที่ถัง']||'').trim()===String(item['เลขที่ถัง']||'').trim());if(matches.length===1){item['รูปภาพ1']=matches[0]['รูปภาพ1'];item['รูปภาพ2']=matches[0]['รูปภาพ2'];}});
         }
-        const filtered = prepareRecords(allData).filter(item => item['หน่วยงาน'] === DEPT_NAME);
+        const filtered = prepareRecords(allData.filter(item => extinguisherKey(item['หน่วยงาน']) === DEPT_NAME));
 
         sessionStorage.setItem(CACHE_KEY, JSON.stringify(filtered));
         renderList(filtered, container, countBadge);
@@ -184,7 +212,7 @@ function renderList(data, container, countBadge) {
     renderedRecords = data.slice();
     data.forEach((ext, recordIndex) => {
         const recordKey = ext._recordKey;
-        const assetCode = ext['หมายเลขครุภัณฑ์'] || ext['เลขที่ถัง'];
+        const assetCode = assetOf(ext);
         let borderClass = ""; 
         let cardStyle = "background-color: #ffffff;"; 
         let statusBadge = "";
@@ -267,6 +295,14 @@ function setupForm() {
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (!selectedRecord || selectedRecord._ambiguousAsset) { warnDuplicate(); return; }
+        const dateField = document.getElementById('inspectionDate');
+        const inspectionDate = dateField.value;
+        if (!dateField.reportValidity() || !validInspectionDay(inspectionDate)) {
+            const message = 'เลือกวันที่ตรวจจริง และต้องไม่เกินวันนี้';
+            if (typeof Swal !== 'undefined') await Swal.fire({icon:'warning', title:'วันที่ตรวจไม่ถูกต้อง', text:message});
+            else alert(message);
+            return;
+        }
         const recordKey = selectedRecord._recordKey;
 
         const submitBtn = form.querySelector('button[type="submit"]');
@@ -296,6 +332,7 @@ function setupForm() {
 
         const payload = {
             action: "inspection",
+            inspectionDate,
             extinguisherId: assetCode,
             assetCode: assetCode,
             inspectorName: document.getElementById('inspectorName').value,
@@ -313,7 +350,10 @@ function setupForm() {
         };
 
         try {
-            await FireSubmit.send(CONFIG.GAS_URL, payload);
+            const receipt = await FireSubmit.send(CONFIG.GAS_URL, payload);
+            if (receipt.inspectionDate !== inspectionDate) {
+                throw Error('ระบบยังไม่ยืนยันวันที่ตรวจที่เลือก กรุณาตรวจประวัติก่อนส่งซ้ำ');
+            }
         } catch (error) {
             submitBtn.disabled = false;
             if (typeof Swal !== 'undefined') await Swal.fire({icon:'warning',title:'ยังไม่ยืนยันการบันทึก',text:error.message});
@@ -323,7 +363,7 @@ function setupForm() {
 
         // 2. อัปเดตสถานะการ์ดให้เป็น "ตรวจแล้ว" ในเครื่องทันที
         let inspectedLog = JSON.parse(localStorage.getItem('inspectedLog_confirmed_v2_' + DEPT_NAME) || '{}');
-        inspectedLog[recordKey] = {
+        if (inspectionDate.slice(0, 7) === inspectionToday().slice(0, 7)) inspectedLog[recordKey] = {
             timestamp: new Date().getTime(),
             status: isAllPass ? 'pass' : 'fail'
         };
@@ -353,26 +393,86 @@ function setupForm() {
     });
 }
 
-async function showHistoryModal(assetCode) {
-    document.getElementById('historyAssetCode').innerText = assetCode;
-    const historyListContainer = document.getElementById('historyListContainer');
-    
-    historyListContainer.innerHTML = '<div class="text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2 fw-normal small">กำลังโหลดประวัติ...</p></div>';
+async function readTankHistory(assetCode, department) {
+    if (!assetCode || !department) throw Error('ไม่พบรหัสถังหรือหน่วยงาน');
+    const url = new URL(CONFIG.GAS_URL);
+    url.search = new URLSearchParams({action:'get_log', assetCode, department});
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+        const response = await fetch(url,{signal:controller.signal,cache:'no-store'});
+        if (!response.ok) throw Error('โหลดประวัติถังไม่ได้');
+        const raw = await response.json();
+        if (!Array.isArray(raw)) throw Error('โหลดประวัติถังไม่ได้');
+        return raw.filter(row => row && extinguisherKey(row.department) === department);
+    } finally {
+        clearTimeout(timeout);
+    }
+}
 
-    const myModal = new bootstrap.Modal(document.getElementById('historyModal'));
-    myModal.show();
+// Prefer the explicit inspection date. Older records only have a save timestamp.
+function tankDay(raw, legacyTimestamp = false) {
+    const value = String(raw ?? '').trim();
+    const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s|$)/.exec(value);
+    if (slash) {
+        const year = +slash[3] >= 2400 ? +slash[3] - 543 : +slash[3];
+        const day = [year, slash[2].padStart(2, '0'), slash[1].padStart(2, '0')].join('-');
+        return validInspectionDay(day) ? day : '';
+    }
+    if (!/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value)) return '';
+    let day = value.slice(0, 10);
+    if (legacyTimestamp && value.includes('T')) {
+        const date = new Date(value);
+        if (!Number.isFinite(date.getTime())) return '';
+        const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone:'Asia/Bangkok', year:'numeric', month:'2-digit', day:'2-digit'
+        }).formatToParts(date);
+        const d = Object.fromEntries(parts.map(({type,value})=>[type,value]));
+        // Legacy Apps Script appended dd/MM text to an en_US sheet. A
+        // successfully converted legacy Date cell had its day/month swapped.
+        day = +d.day <= 12 ? [d.year, d.day, d.month].join('-') : [d.year, d.month, d.day].join('-');
+    }
+    return validInspectionDay(day) ? day : '';
+}
+function tankHistoryYears(logs) {
+    const years = new Map([[inspectionToday().slice(0,4),[]]]);
+    let undated = 0;
+    for (const log of logs) {
+        const explicit = String(log.inspectionDate ?? '').trim();
+        const day = explicit ? tankDay(explicit) : tankDay(log.timestamp, true);
+        if (!day) { undated++; continue; }
+        const year = day.slice(0,4);
+        if (!years.has(year)) years.set(year,[]);
+        years.get(year).push({day,log});
+    }
+    for (const rows of years.values()) rows.reverse().sort((a,b) => b.day.localeCompare(a.day));
+    return {years,undated};
+}
+let historyRequest = 0;
+async function showHistoryModal(assetCode, department) {
+    const request = ++historyRequest;
+    const picker = document.getElementById('historyYearPicker');
+    const controls = document.getElementById('historyYearControls');
+    const message = document.getElementById('historyYearMessage');
+    const container = document.getElementById('historyListContainer');
+    document.getElementById('historyAssetCode').textContent = assetCode;
+    controls.classList.add('d-none');
+    picker.replaceChildren();
+    picker.onchange = null;
+    message.textContent = '';
+    container.textContent = 'กำลังโหลดประวัติ…';
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('historyModal')).show();
 
     try {
-        const response = await fetch(CONFIG.GAS_URL + "?action=get_log&assetCode=" + assetCode);
-        const logs = await response.json();
-
-        let tableHTML = `
+        const logs = await readTankHistory(assetCode, department);
+        if (request !== historyRequest) return;
+        const {years, undated} = tankHistoryYears(logs);
+        const tableHTML = `
             <div class="table-responsive border rounded">
                 <table class="table table-bordered text-center align-middle mb-0" 
                        style="font-size: 11px; white-space: nowrap; width: 100%; color: #000;">
                     <thead class="table-light">
                         <tr>
-                            <th style="font-weight: normal; padding: 6px 4px;">ด/ป</th>
+                            <th style="font-weight: normal; padding: 6px 4px;">วันที่ตรวจ</th>
                             <th style="font-weight: normal; padding: 6px 4px;">ถัง</th>
                             <th style="font-weight: normal; padding: 6px 4px;">เกจ์</th>
                             <th style="font-weight: normal; padding: 6px 4px;">สาย</th>
@@ -388,75 +488,46 @@ async function showHistoryModal(assetCode) {
                     <tbody>
         `;
 
-        const currentYear = new Date().getFullYear() + 543;
-        const months = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
-        months.forEach((month, index) => {
-            const logsForMonth = logs.filter(log => {
-                if (!log.timestamp) return false;
-                const logParts = log.timestamp.split('/'); 
-                if(logParts.length >= 2) {
-                   const logMonth = parseInt(logParts[1], 10);
-                   return logMonth === (index + 1);
-                }
-                return false;
-            });
-
-            const logEntry = logsForMonth.length > 0 ? logsForMonth[logsForMonth.length - 1] : undefined;
-
-            if (logEntry) {
-                 const isPass = logEntry.finalStatus === "ปกติ";
-                 const tick = `<span class="text-success" style="font-weight: normal; font-size: 11px;">✓</span>`;
-                 const cross = `<span class="text-danger" style="font-weight: normal; font-size: 11px;">✗</span>`;
-                 const rowClass = isPass ? 'table-success' : 'table-danger';
-
-                 tableHTML += `
-                    <tr class="${rowClass}">
-                        <td style="font-weight: normal; padding: 6px 4px;">${month} ${currentYear.toString().substring(2)}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkBody || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkPressure || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkHose || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkPin || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkLever || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkLabel || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkInstall || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">${(logEntry.checkBase || "").includes("ปกติ") ? tick : cross}</td>
-                        <td style="padding: 6px 4px;">
-                            <span class="badge ${isPass ? 'bg-success' : 'bg-danger'} shadow-sm px-2 py-1" style="font-size: 10px; font-weight: normal;">${isPass ? 'ใช้งานได้' : 'ชำรุด'}</span>
-                        </td>
-                        <td class="text-truncate" style="max-width: 70px; font-weight: normal; padding: 6px 4px;">${logEntry.inspectorName}</td>
-                    </tr>
-                `;
-            } else {
-                 tableHTML += `
-                    <tr>
-                        <td style="font-weight: normal; padding: 6px 4px;">${month} ${currentYear.toString().substring(2)}</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                        <td style="color: #6c757d; padding: 6px 4px;">-</td>
-                    </tr>
-                `;
-            }
-        });
-
-        tableHTML += `
-                    </tbody>
-                </table>
-            </div>
-        `;
-
-        historyListContainer.innerHTML = tableHTML;
-
+        const options = [...years.keys()].sort().reverse();
+        for (const year of options) picker.add(new Option(String(Number(year) + 543), year));
+        picker.value = options.find(year => years.get(year).length) || options[0];
+        picker.onchange = () => {
+            const rows = years.get(picker.value) || [];
+            message.textContent = (rows.length ? 'พบ ' + rows.length + ' รายการ' : 'ไม่พบผลตรวจในปีนี้') +
+                (undated ? ' · มี ' + undated + ' รายการที่ระบบอ่านวันที่ไม่ได้' : '');
+            container.innerHTML = rows.length
+                ? tableHTML + rows.map(({day,log: logEntry}) => {
+                            const isPass = logEntry.finalStatus === "ปกติ";
+                            const tick = `<span class="text-success" style="font-weight: normal; font-size: 11px;">✓</span>`;
+                            const cross = `<span class="text-danger" style="font-weight: normal; font-size: 11px;">✗</span>`;
+                            const rowClass = isPass ? 'table-success' : 'table-danger';
+                    
+                            return `
+                               <tr class="${rowClass}">
+                                   <td style="font-weight: normal; padding: 6px 4px;">${day.slice(8, 10)}/${day.slice(5, 7)}/${Number(day.slice(0, 4)) + 543}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkBody ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkPressure ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkHose ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkPin ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkLever ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkLabel ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkInstall ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">${String(logEntry.checkBase ?? "").trim() === "ปกติ" ? tick : cross}</td>
+                                   <td style="padding: 6px 4px;">
+                                       <span class="badge ${isPass ? 'bg-success' : 'bg-danger'} shadow-sm px-2 py-1" style="font-size: 10px; font-weight: normal;">${isPass ? 'ใช้งานได้' : 'ชำรุด'}</span>
+                                   </td>
+                                   <td class="text-truncate" style="max-width: 70px; font-weight: normal; padding: 6px 4px;">${escapePhotoAttribute(logEntry.inspectorName ?? "")}</td>
+                               </tr>
+                           `;
+                }).join('') + '</tbody></table></div>'
+                : '';
+        };
+        controls.classList.remove('d-none');
+        picker.onchange();
     } catch (error) {
-        console.error("Error loading history:", error);
-        historyListContainer.innerHTML = '<div class="text-center text-danger p-4" style="font-weight: normal;">เกิดข้อผิดพลาดในการดึงข้อมูล</div>';
+        if (request !== historyRequest) return;
+        container.textContent = 'ดึงประวัติไม่สำเร็จ กรุณาปิดแล้วลองใหม่';
     }
 }
 
