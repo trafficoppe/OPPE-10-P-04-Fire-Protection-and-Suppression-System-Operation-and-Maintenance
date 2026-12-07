@@ -98,7 +98,8 @@
   }
   let refreshAt=Infinity;
   const ordered=unchecked.concat(checked);
-  const first=ordered.findIndex(asset=>asset.assetId===spotlightId);
+  // A newly registered asset can lead the uninspected group, never the inspected group.
+  const first=unchecked.findIndex(asset=>asset.assetId===spotlightId);
   if(first>0)ordered.unshift(ordered.splice(first,1)[0]);
   for(const asset of ordered){
    const state=recent.get(asset.assetId);
@@ -300,7 +301,10 @@
     if(!found){msg('ระบบรับการบันทึก แต่ยังไม่พบโคมตัวที่ '+data.assetNo+' ในทะเบียนล่าสุด ข้อมูลในฟอร์มยังอยู่ กรุณาตรวจสอบก่อนส่งซ้ำ');return;}
    }
    finishAttempt(key,slot);done=true;
-   if(kind==='inspect'){rememberChecked(data,resp.status==='success');rememberInspector(data.inspectorName);}
+   if(kind==='inspect'){
+    if(spotlightId===data.assetId)spotlightId=null;
+    rememberChecked(data,resp.status==='success');rememberInspector(data.inspectorName);
+   }
   }catch(e){msg(e.message||'ระบบยังไม่ยืนยันว่าข้อมูลเข้าชีท');}
   finally{formBusy(form,false);}
   if(done&&receipt){
